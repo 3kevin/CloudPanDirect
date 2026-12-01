@@ -10,6 +10,8 @@ public enum TunnelConstants {
     /// 隧道自身的虚拟地址：隧道设置生效后才存在，作为代理地址的备选（也是首选）。
     public static let tunnelAddress = "198.18.0.1"
     public static let listenPort: UInt16 = 7078
+    /// 热点共享开关键：写入 providerConfiguration 传给扩展。
+    public static let lanShareKey = "lanShare"
     /// 配置文件名，沿用 Android 侧的命名，方便直接复制原文件。
     public static let configFileName = "svpn.json"
     /// 通过 providerConfiguration 传给扩展的键。

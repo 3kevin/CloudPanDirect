@@ -90,7 +90,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             ProxyLog.info("免流出口：未启用网关，走 svpn.json 改头直连")
         }
 
-        let server = LocalProxyServer(config: config, gateway: gatewayPolicy, gatewayForAll: scope == .all)
+        let lanShareEnabled: Bool
+        if let dict = (protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration,
+           let value = dict[TunnelConstants.lanShareKey] as? Bool {
+            lanShareEnabled = value
+        } else {
+            lanShareEnabled = false
+        }
+        let server = LocalProxyServer(config: config, gateway: gatewayPolicy, gatewayForAll: scope == .all, lanShare: lanShareEnabled)
         proxyServer = server
         LocalProxyServer.globalStatsProvider = { [weak self] in self?.buildDiagPayload() ?? [:] }
 

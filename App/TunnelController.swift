@@ -18,6 +18,7 @@ final class TunnelController: ObservableObject {
     @Published private(set) var proxyAddressMode: ProxyAddressMode = ProxyAddressModePreference.current
     /// 是否接管默认路由。关掉后腾讯视频离线下载、游戏、语音都恢复正常，但系统代理不生效。
     @Published private(set) var takeOverRoute: Bool = RoutePreference.current
+    @Published private(set) var lanShare: Bool = LanSharePreference.current
     @Published private(set) var selfTestText: String?
     /// 系统代理设置（App 侧读 CFNetwork）：显示成 `198.18.0.1:7078` 说明系统收下了，显示「未设置」就是没生效。
     @Published private(set) var systemProxyText: String?
@@ -334,6 +335,7 @@ final class TunnelController: ObservableObject {
             TunnelConstants.proxyAddressModeKey: proxyAddressMode.rawValue,
             TunnelConstants.gatewayEnabledKey: gatewayEnabled,
             TunnelConstants.routingKey: takeOverRoute,
+        TunnelConstants.lanShareKey: lanShare,
             // v4 的旧键保留，老版本扩展读到它也不会误解成「接管路由」。
             TunnelConstants.fullTunnelKey: scope == .all
         ]
@@ -363,6 +365,27 @@ final class TunnelController: ObservableObject {
 
     /// 开关「接管默认路由」。关掉后代理不再拦截系统流量：其它 App（腾讯视频离线下载、
     /// 游戏、语音这类 UDP / 私有协议）全部恢复正常，代价是网页也不走本地代理。
+    /// 热点共享：开启后扩展把免流代理绑到 0.0.0.0，局域网设备填「手机IP:7078」即可使用。
+    func applyLanShare(_ enabled: Bool) async {
+        LanSharePreference.current = enabled
+        lanShare = enabled
+        guard let manager, let proto = manager.protocolConfiguration as? NETunnelProviderProtocol else {
+            errorMessage = "配置尚未安装，先连接一次即可保存"
+            return
+        }
+        proto.providerConfiguration = providerConfiguration(scope: scope)
+        manager.protocolConfiguration = proto
+        do {
+            try await manager.saveToPreferences()
+            try await manager.loadFromPreferences()
+            errorMessage = enabled
+                ? "已开启热点共享：重新连接后生效，热点设备代理填 手机IP:7078（个人热点通常为 172.20.10.1）"
+                : "已关闭热点共享：重新连接后生效"
+        } catch {
+            errorMessage = describe(error)
+        }
+    }
+
     func applyRouteTakeover(_ enabled: Bool) async {
         RoutePreference.current = enabled
         takeOverRoute = enabled
@@ -1090,6 +1113,15 @@ enum GatewayPreference {
         set {
             UserDefaults.standard.set(newValue, forKey: key)
         }
+    }
+}
+
+enum LanSharePreference {
+    private static let key = TunnelConstants.lanShareKey
+
+    static var current: Bool {
+        get { UserDefaults.standard.bool(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
     }
 }
 

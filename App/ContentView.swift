@@ -240,6 +240,18 @@ struct ContentView: View {
                         .foregroundColor(.secondary)
                 } label: {
                     Text("代理范围")
+
+                    Toggle("热点共享（局域网设备连代理）", isOn: Binding(
+                        get: { controller.lanShare },
+                        set: { newValue in Task { await controller.applyLanShare(newValue) } }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("热点共享（局域网设备连代理）")
+                            Text("开启后，热点/同一局域网的设备把 HTTP 代理设为「本机IP:7078」即可共享免流（个人热点的本机IP通常是 172.20.10.1）。重新连接隧道后生效。")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                    }
                 }
 
                 Section(header: Text("日志导出")) {

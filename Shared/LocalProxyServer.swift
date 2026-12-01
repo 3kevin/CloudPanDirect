@@ -75,10 +75,13 @@ public final class LocalProxyServer {
         queue.async { [weak self] in self?.activeGatewayName = name }
     }
 
-    public init(config: ProxyConfig, gateway: GatewayPolicy? = nil, gatewayForAll: Bool = false) {
+    private let lanShare: Bool
+
+    public init(config: ProxyConfig, gateway: GatewayPolicy? = nil, gatewayForAll: Bool = false, lanShare: Bool = false) {
         self.config = config
         self.gateway = gateway
         self.gatewayForAll = gatewayForAll
+        self.lanShare = lanShare
         self.selector = gateway.map { GatewaySelector(servers: $0.orderedServers) }
         GatewaySlot.shared.configure(capacity: 8 * max(1, gateway?.servers.count ?? 1))
     }
@@ -89,7 +92,7 @@ public final class LocalProxyServer {
             completion(ok)
             // 热点共享（Loon 式「允许局域网连接」）：本机就绪后再绑 0.0.0.0，
             // 热点客户端把 HTTP 代理设为 本机热点IP:7078 即可走同一套免流改写。
-            if ok {
+            if ok, self.lanShare {
                 self.startListener(host: "0.0.0.0") { lanOK in
                     if lanOK {
                         ProxyLog.info("LAN 代理共享已开启：0.0.0.0:\(TunnelConstants.listenPort)")
