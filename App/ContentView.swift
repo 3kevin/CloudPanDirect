@@ -42,7 +42,7 @@ struct ContentView: View {
     @State private var selfCheckAlert: String?
 
     var body: some View {
-        NavigationView {
+        CompatNavigationView {
             List {
                 Section {
                     if showingTrafficLog {
@@ -888,7 +888,7 @@ struct ConfigEditorView: View {
     @State private var errorText: String?
 
     var body: some View {
-        NavigationView {
+        CompatNavigationView {
             VStack(alignment: .leading, spacing: 12) {
                 if let errorText {
                     Text(errorText)
@@ -991,7 +991,7 @@ struct PresetConfigView: View {
     }
 
     var body: some View {
-        NavigationView {
+        CompatNavigationView {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(summary)
@@ -1034,7 +1034,7 @@ struct LiveLogView: View {
     @State private var text = ""
 
     var body: some View {
-        NavigationView {
+        CompatNavigationView {
             ScrollView {
                 Text(text.isEmpty ? "日志还是空的（隧道还没产生流量）。" : text)
                     .font(.system(.caption, design: .monospaced))
@@ -1079,6 +1079,20 @@ extension View {
             self.textSelection(.enabled)
         } else {
             self
+        }
+    }
+}
+
+// MARK: - iOS14 iPad 兼容：NavigationView 默认双栏，包一层强制单栏
+
+struct CompatNavigationView<Content: View>: View {
+    let content: Content
+    init(@ViewBuilder _ builder: () -> Content) { self.content = builder() }
+    var body: some View {
+        if #available(iOS 15.0, *) {
+            NavigationView { content }.navigationViewStyle(.stack)
+        } else {
+            NavigationView { content }.navigationViewStyle(StackNavigationViewStyle())
         }
     }
 }
