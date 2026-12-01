@@ -90,10 +90,7 @@ struct ContentView: View {
                         .buttonStyle(.borderless)
                     }
                 }
-                Section(header: Text("状态")) {
-                    tunnelRow(.pan)
-                    tunnelRow(.fraud)
-                }
+                statusSection
 
                 DisclosureGroup(isExpanded: $showingRules) {
                     ForEach(RuleEngine.summaryLines(config: controller.config), id: \.self) { line in
@@ -105,47 +102,7 @@ struct ContentView: View {
                     Text("生效规则（\(RuleEngine.summaryLines(config: controller.config).count) 条）")
                 }
 
-                Section(header: Text("配置")) {
-                    Button {
-                        editingKind = .pan
-                        showingEditor = true
-                    } label: {
-                        HStack {
-                            Text("编辑云盘配置（svpn.json）")
-                            Spacer()
-                            if controller.isActive && profile.kind == .pan {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundColor(.green)
-                            }
-                        }
-                    }
-                    Button {
-                        editingKind = .fraud
-                        showingEditor = true
-                    } label: {
-                        HStack {
-                            Text("编辑反诈配置（fraud-svpn.json）")
-                            Spacer()
-                            if controller.isActive && profile.kind == .fraud {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundColor(.green)
-                            }
-                        }
-                    }
-                    Button("当前使用的配置") {
-                        showingPreset = true
-                    }
-                    // v67：QUIC 在隧道里只能直连转发（免不了流、还常卡）。丢掉 UDP 443，App 退回 TCP 走网关。
-                    Toggle(isOn: $dropQUIC) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("隧道内丢弃 QUIC（UDP 443）")
-                            Text("丢掉 QUIC 后 App 会退回 TCP、走网关，视频更容易播且照样免流；语音/视频通话这类实时业务可能受影响。")
-                                .font(.caption2)
-                                .foregroundColor(.secondary)
-                        }
-                    }
-                    .font(.callout)
-                }
+                configSection
 
                 trafficSection
 
@@ -195,30 +152,7 @@ struct ContentView: View {
                     }
                 }
 
-                Section(header: Text("日志导出")) {
-                    Button {
-                        Task { await exportLogs() }
-                    } label: {
-                        Label("导出诊断日志", systemImage: "square.and.arrow.up")
-                    }
-                    // v66：不导出也能看——直接读 App Group 里的 proxy.log，尾部 800 行。
-                    Button {
-                        showingLiveLog = true
-                    } label: {
-                        Label("查看当前日志", systemImage: "doc.text.magnifyingglass")
-                    }
-                    if let exportStatus {
-                        Text(exportStatus)
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                    Text("导出的是纯文本单文件：设备与隧道状态、免流/计费总量、按域名汇总（每个域名走网关多少、直连多少）、最近 300 条连接明细，以及扩展日志全文。上面「按域名汇总」就是「哪些没免」的答案；用微信/AirDrop/存储到文件发回来即可。")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                    Text("日志只保留最近 3000 行（约 768KB），攒太多会自动裁掉最旧的；清空日志会连这些一起清掉。")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                }
+                exportSection
 
                 diagnosticsSection
 
@@ -233,11 +167,7 @@ struct ContentView: View {
                     }
                 }
 
-                Section(header: Text("使用说明")) {
-                    Text("隧道会接管默认路由并下发系统代理（这是系统代理生效的前提），HTTP/HTTPS 全部经本地代理转发：命中规则的走联通网关，没命中的直连。UDP 与非 HTTP 的 TCP 不在代理范围内，会被丢掉——这是系统级代理方案的固有代价。若扩展发现隧道里有网页 SYN 泄漏且代理零连接（说明系统没采纳代理），会自动回退为不接管路由，保证设备仍能上网。首次使用需在系统设置里允许 VPN 配置，并在开发者证书处信任本应用。")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                }
+                usageSection
             }
             .navigationTitle("联通直连")
             .navigationBarTitleDisplayMode(.inline)
@@ -682,6 +612,92 @@ struct ContentView: View {
                             .font(.footnote)
                             .foregroundColor(.secondary)
                     }
+                }
+    }
+
+    private var statusSection: some View {
+        Section(header: Text("状态")) {
+                    tunnelRow(.pan)
+                    tunnelRow(.fraud)
+                }
+    }
+
+    private var configSection: some View {
+        Section(header: Text("配置")) {
+                    Button {
+                        editingKind = .pan
+                        showingEditor = true
+                    } label: {
+                        HStack {
+                            Text("编辑云盘配置（svpn.json）")
+                            Spacer()
+                            if controller.isActive && profile.kind == .pan {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundColor(.green)
+                            }
+                        }
+                    }
+                    Button {
+                        editingKind = .fraud
+                        showingEditor = true
+                    } label: {
+                        HStack {
+                            Text("编辑反诈配置（fraud-svpn.json）")
+                            Spacer()
+                            if controller.isActive && profile.kind == .fraud {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundColor(.green)
+                            }
+                        }
+                    }
+                    Button("当前使用的配置") {
+                        showingPreset = true
+                    }
+                    // v67：QUIC 在隧道里只能直连转发（免不了流、还常卡）。丢掉 UDP 443，App 退回 TCP 走网关。
+                    Toggle(isOn: $dropQUIC) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("隧道内丢弃 QUIC（UDP 443）")
+                            Text("丢掉 QUIC 后 App 会退回 TCP、走网关，视频更容易播且照样免流；语音/视频通话这类实时业务可能受影响。")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    .font(.callout)
+                }
+    }
+
+    private var exportSection: some View {
+        Section(header: Text("日志导出")) {
+                    Button {
+                        Task { await exportLogs() }
+                    } label: {
+                        Label("导出诊断日志", systemImage: "square.and.arrow.up")
+                    }
+                    // v66：不导出也能看——直接读 App Group 里的 proxy.log，尾部 800 行。
+                    Button {
+                        showingLiveLog = true
+                    } label: {
+                        Label("查看当前日志", systemImage: "doc.text.magnifyingglass")
+                    }
+                    if let exportStatus {
+                        Text(exportStatus)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    Text("导出的是纯文本单文件：设备与隧道状态、免流/计费总量、按域名汇总（每个域名走网关多少、直连多少）、最近 300 条连接明细，以及扩展日志全文。上面「按域名汇总」就是「哪些没免」的答案；用微信/AirDrop/存储到文件发回来即可。")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    Text("日志只保留最近 3000 行（约 768KB），攒太多会自动裁掉最旧的；清空日志会连这些一起清掉。")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+    }
+
+    private var usageSection: some View {
+        Section(header: Text("使用说明")) {
+                    Text("隧道会接管默认路由并下发系统代理（这是系统代理生效的前提），HTTP/HTTPS 全部经本地代理转发：命中规则的走联通网关，没命中的直连。UDP 与非 HTTP 的 TCP 不在代理范围内，会被丢掉——这是系统级代理方案的固有代价。若扩展发现隧道里有网页 SYN 泄漏且代理零连接（说明系统没采纳代理），会自动回退为不接管路由，保证设备仍能上网。首次使用需在系统设置里允许 VPN 配置，并在开发者证书处信任本应用。")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
                 }
     }
 
