@@ -42,55 +42,10 @@ struct ContentView: View {
     @State private var selfCheckAlert: String?
 
     var body: some View {
-        CompatNavigationView {
+        NavigationView {
             List {
-                Section {
-                    if showingTrafficLog {
-                        HStack(spacing: 18) {
-                            Spacer()
-                            Button("刷新") { refreshTrafficLog() }
-                                .font(.caption)
-                                .buttonStyle(.borderless)
-                            Button("清空") {
-                                ProxyLog.clearFile()
-                                controller.refreshSystemProxy()
-                                refreshTrafficLog()
-                            }
-                            .font(.caption)
-                            .buttonStyle(.borderless)
-                            Spacer()
-                        }
-                        .frame(maxWidth: .infinity)
-                        .compatRowSeparatorHidden()
-                        if trafficLines.isEmpty {
-                            Text(controller.scope == .all
-                                 ? "全局代理已开启，但还没有流量经过。用 Safari 随便开个网页，这里会逐条出现：哪个站点 → 走了哪个网关、花了多少毫秒。"
-                                 : "当前是「仅规则域名」模式，只有命中规则的连接会进代理。打开下面「接管全部网页流量」，整机流量才会逐条记在这里。")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        } else {
-                            ForEach(trafficLines, id: \.self) { line in
-                                Text(line)
-                                    .font(.system(.caption, design: .monospaced))
-                                    .compatTextSelectionEnabled()
-                            }
-                        }
-                    }
-                } header: {
-                    HStack(spacing: 6) {
-                        Text(controller.scope == .all ? "全局代理日志（最近 15 条）" : "代理日志（最近 15 条）")
-                        Spacer()
-                        Button {
-                            showingTrafficLog.toggle()
-                        } label: {
-                            Image(systemName: showingTrafficLog ? "chevron.down" : "chevron.right")
-                                .font(.caption2)
-                                .foregroundColor(.secondary)
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                }
-                statusSection
+                trafficLogSection
+        statusSection
 
                 DisclosureGroup(isExpanded: $showingRules) {
                     ForEach(RuleEngine.summaryLines(config: controller.config), id: \.self) { line in
@@ -136,20 +91,10 @@ struct ContentView: View {
                     Text("隧道不接管任何 IP 路由，所以打开这个开关也不会断网。代价是绕过系统代理的流量（HTTP/3、自定义协议）不会免流，仍然按原样直连。")
                         .font(.caption2)
                         .foregroundColor(.secondary)
-                } label: {
-                    Text("代理范围")
+                }
 
-                    Toggle("热点共享（局域网设备连代理）", isOn: Binding(
-                        get: { controller.lanShare },
-                        set: { newValue in Task { await controller.applyLanShare(newValue) } }
-                    )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("热点共享（局域网设备连代理）")
-                            Text("开启后，热点/同一局域网的设备把 HTTP 代理设为「本机IP:7078」即可共享免流（个人热点的本机IP通常是 172.20.10.1）。重新连接隧道后生效。")
-                                .font(.caption2)
-                                .foregroundColor(.secondary)
-                        }
-                    }
+                lanShareRow label: {
+                    Text("代理范围")
                 }
 
                 exportSection
@@ -212,7 +157,6 @@ struct ContentView: View {
                 }
             }
             .onAppear {
-                // iOS14 兼容：无 .task 修饰符；主界面常驻，直接起常驻轮询任务
                 Task {
                     while !Task.isCancelled {
                         refreshTrafficLog()
@@ -483,6 +427,22 @@ struct ContentView: View {
     }
 
     @ViewBuilder
+
+    private var lanShareRow: some View {
+        Toggle("热点共享（局域网设备连代理）", isOn: Binding(
+            get: { controller.lanShare },
+            set: { newValue in Task { await controller.applyLanShare(newValue) } }
+        )) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("热点共享（局域网设备连代理）")
+                Text("开启后，热点/同一局域网的设备把 HTTP 代理设为「本机IP:7078」即可共享免流（个人热点的本机IP通常是 172.20.10.1）。重新连接隧道后生效。")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
+        }
+        .disabled(controller.isBusy)
+    }
+
     private var trafficSection: some View {
         Section(header: Text("本次流量")) {
                     HStack(spacing: 14) {
@@ -495,9 +455,6 @@ struct ContentView: View {
                              ? "等待采样…"
                              : "最近 \(controller.trafficSeries.count) 秒")
                             .font(.caption2).foregroundColor(.secondary)
-                    }
-                    if let note = controller.trafficChannelNote {
-                        Text(note).font(.caption2).foregroundColor(.red)
                     }
                     if let d = controller.diagnostics {
                         HStack(alignment: .top) {
@@ -615,13 +572,6 @@ struct ContentView: View {
                 }
     }
 
-    private var statusSection: some View {
-        Section(header: Text("状态")) {
-                    tunnelRow(.pan)
-                    tunnelRow(.fraud)
-                }
-    }
-
     private var configSection: some View {
         Section(header: Text("配置")) {
                     Button {
@@ -700,6 +650,62 @@ struct ContentView: View {
                         .foregroundColor(.secondary)
                 }
     }
+
+    private var statusSection: some View {
+        Section(header: Text("状态")) {
+                    tunnelRow(.pan)
+                    tunnelRow(.fraud)
+                }
+    }
+
+    private var trafficLogSection: some View {
+                Section {
+                    if showingTrafficLog {
+                        HStack(spacing: 18) {
+                            Spacer()
+                            Button("刷新") { refreshTrafficLog() }
+                                .font(.caption)
+                                .buttonStyle(.borderless)
+                            Button("清空") {
+                                ProxyLog.clearFile()
+                                controller.refreshSystemProxy()
+                                refreshTrafficLog()
+                            }
+                            .font(.caption)
+                            .buttonStyle(.borderless)
+                            Spacer()
+                        }
+                        .frame(maxWidth: .infinity)
+                        .compatRowSeparatorHidden()
+                        if trafficLines.isEmpty {
+                            Text(controller.scope == .all
+                                 ? "全局代理已开启，但还没有流量经过。用 Safari 随便开个网页，这里会逐条出现：哪个站点 → 走了哪个网关、花了多少毫秒。"
+                                 : "当前是「仅规则域名」模式，只有命中规则的连接会进代理。打开下面「接管全部网页流量」，整机流量才会逐条记在这里。")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        } else {
+                            ForEach(trafficLines, id: \.self) { line in
+                                Text(line)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .compatTextSelectionEnabled()
+                            }
+                        }
+                    }
+                } header: {
+                    HStack(spacing: 6) {
+                        Text(controller.scope == .all ? "全局代理日志（最近 15 条）" : "代理日志（最近 15 条）")
+                        Spacer()
+                        Button {
+                            showingTrafficLog.toggle()
+                        } label: {
+                            Image(systemName: showingTrafficLog ? "chevron.down" : "chevron.right")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+            }
 
     private func gatewaySection(_ kind: ProxyProfileKind,
                                 isExpanded: Binding<Bool>,
@@ -927,7 +933,7 @@ struct ConfigEditorView: View {
     @State private var errorText: String?
 
     var body: some View {
-        CompatNavigationView {
+        NavigationView {
             VStack(alignment: .leading, spacing: 12) {
                 if let errorText {
                     Text(errorText)
@@ -1030,7 +1036,7 @@ struct PresetConfigView: View {
     }
 
     var body: some View {
-        CompatNavigationView {
+        NavigationView {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(summary)
@@ -1073,7 +1079,7 @@ struct LiveLogView: View {
     @State private var text = ""
 
     var body: some View {
-        CompatNavigationView {
+        NavigationView {
             ScrollView {
                 Text(text.isEmpty ? "日志还是空的（隧道还没产生流量）。" : text)
                     .font(.system(.caption, design: .monospaced))
@@ -1097,41 +1103,5 @@ struct LiveLogView: View {
 
     private func load() {
         text = ProxyLog.recentLines(limit: 800).joined(separator: "\n")
-    }
-}
-
-// MARK: - iOS14 兼容修饰符（iOS15 起才有对应 API，低版本静默跳过）
-
-extension View {
-    @ViewBuilder
-    func compatRowSeparatorHidden() -> some View {
-        if #available(iOS 15.0, *) {
-            self.listRowSeparator(.hidden)
-        } else {
-            self
-        }
-    }
-
-    @ViewBuilder
-    func compatTextSelectionEnabled() -> some View {
-        if #available(iOS 15.0, *) {
-            self.textSelection(.enabled)
-        } else {
-            self
-        }
-    }
-}
-
-// MARK: - iOS14 iPad 兼容：NavigationView 默认双栏，包一层强制单栏
-
-struct CompatNavigationView<Content: View>: View {
-    let content: Content
-    init(@ViewBuilder _ builder: () -> Content) { self.content = builder() }
-    var body: some View {
-        if #available(iOS 15.0, *) {
-            NavigationView { content }.navigationViewStyle(.stack)
-        } else {
-            NavigationView { content }.navigationViewStyle(StackNavigationViewStyle())
-        }
     }
 }
