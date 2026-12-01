@@ -90,7 +90,7 @@ struct ContentView: View {
                         .buttonStyle(.borderless)
                     }
                 }
-                Section("状态") {
+                Section(header: Text("状态")) {
                     tunnelRow(.pan)
                     tunnelRow(.fraud)
                 }
@@ -105,7 +105,7 @@ struct ContentView: View {
                     Text("生效规则（\(RuleEngine.summaryLines(config: controller.config).count) 条）")
                 }
 
-                Section("配置") {
+                Section(header: Text("配置")) {
                     Button {
                         editingKind = .pan
                         showingEditor = true
@@ -147,7 +147,7 @@ struct ContentView: View {
                     .font(.callout)
                 }
 
-                Section("本次流量") {
+                Section(header: Text("本次流量")) {
                     HStack(spacing: 14) {
                         Text("当前免流 \(TrafficFormat.rate(controller.gatewayRateNow))")
                             .font(.caption).foregroundColor(.green)
@@ -239,7 +239,7 @@ struct ContentView: View {
                     Text("代理范围")
                 }
 
-                Section("日志导出") {
+                Section(header: Text("日志导出")) {
                     Button {
                         Task { await exportLogs() }
                     } label: {
@@ -264,7 +264,7 @@ struct ContentView: View {
                         .foregroundColor(.secondary)
                 }
 
-                Section("诊断") {
+                Section(header: Text("诊断")) {
                     Button("自检：请求是否走了代理") {
                         Task { await controller.runSelfTest() }
                     }
@@ -342,7 +342,7 @@ struct ContentView: View {
                     }
                 }
 
-                Section("使用说明") {
+                Section(header: Text("使用说明")) {
                     Text("隧道会接管默认路由并下发系统代理（这是系统代理生效的前提），HTTP/HTTPS 全部经本地代理转发：命中规则的走联通网关，没命中的直连。UDP 与非 HTTP 的 TCP 不在代理范围内，会被丢掉——这是系统级代理方案的固有代价。若扩展发现隧道里有网页 SYN 泄漏且代理零连接（说明系统没采纳代理），会自动回退为不接管路由，保证设备仍能上网。首次使用需在系统设置里允许 VPN 配置，并在开发者证书处信任本应用。")
                         .font(.footnote)
                         .foregroundColor(.secondary)
@@ -708,7 +708,7 @@ struct ContentView: View {
                             .font(.system(.caption2, design: .monospaced))
                             .keyboardType(.numbersAndPunctuation)
                             .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
+                            .autocapitalization(.none)
                         TextField("端口", text: $row.port)
                             .font(.system(.caption2, design: .monospaced))
                             .keyboardType(.numberPad)
@@ -758,7 +758,7 @@ struct ContentView: View {
                     TextField("A 后缀", text: $draftSuffixA)
                         .font(.system(.caption2, design: .monospaced))
                         .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
+                        .autocapitalization(.none)
                 }
                 HStack(spacing: 6) {
                     Text("B")
@@ -768,7 +768,7 @@ struct ContentView: View {
                     TextField("B 后缀", text: $draftSuffixB)
                         .font(.system(.caption2, design: .monospaced))
                         .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
+                        .autocapitalization(.none)
                 }
                 Button("保存反诈后缀") { commitSuffixes() }
                     .font(.caption)
@@ -883,7 +883,7 @@ struct ConfigEditorView: View {
     let initialText: String
     let onSave: (String) -> String?
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.presentationMode) private var presentationMode
     @State private var text: String = ""
     @State private var errorText: String?
 
@@ -898,7 +898,7 @@ struct ConfigEditorView: View {
                 TextEditor(text: $text)
                     .font(.system(.footnote, design: .monospaced))
                     .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+                    .autocapitalization(.none)
                     .overlay(
                         RoundedRectangle(cornerRadius: 8)
                             .stroke(Color.secondary.opacity(0.3))
@@ -909,7 +909,7 @@ struct ConfigEditorView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button("取消") { presentationMode.wrappedValue.dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
@@ -974,7 +974,7 @@ struct ShareSheet: UIViewControllerRepresentable {
 struct PresetConfigView: View {
     let profile: ProxyProfile
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.presentationMode) private var presentationMode
     @State private var exportFile: ExportFile?
 
     private var text: String { ConfigStore.rawJSON(for: profile) }
@@ -1008,7 +1008,7 @@ struct PresetConfigView: View {
             .navigationTitle("当前使用的配置")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
+                    Button("关闭") { presentationMode.wrappedValue.dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("导出") {
@@ -1030,7 +1030,7 @@ struct PresetConfigView: View {
 /// v66：App 内直接看当前日志，不用先导出。
 struct LiveLogView: View {
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.presentationMode) private var presentationMode
     @State private var text = ""
 
     var body: some View {
@@ -1049,7 +1049,7 @@ struct LiveLogView: View {
                     Button("刷新") { load() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
+                    Button("完成") { presentationMode.wrappedValue.dismiss() }
                 }
             }
                 .onAppear { load() }
