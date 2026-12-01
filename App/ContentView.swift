@@ -350,7 +350,6 @@ struct ContentView: View {
             }
             .navigationTitle("联通直连")
             .navigationBarTitleDisplayMode(.inline)
-            .scrollDismissesKeyboard(.immediately)
             .sheet(isPresented: $showingLiveLog) {
                 LiveLogView()
             }

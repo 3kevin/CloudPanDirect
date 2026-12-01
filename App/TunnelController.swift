@@ -513,7 +513,7 @@ final class TunnelController: ObservableObject {
             let request = NSMutableURLRequest(url: url)
             request.timeoutInterval = 6
             request.cachePolicy = .reloadIgnoringLocalCacheData
-            if let data = await Self.fetchBody(request),
+            if let data = await fetchBody(request),
                let text = String(data: data, encoding: .utf8) {
                 let ip = Self.extractIP(from: text)
                 if !ip.isEmpty {
@@ -590,7 +590,7 @@ final class TunnelController: ObservableObject {
             request.timeoutInterval = 8
             request.httpMethod = "HEAD"
             do {
-                _ = try await Self.fetchThrowing(request)
+                _ = try await fetchThrowing(request)
                 requestSucceeded = true
             } catch {
                 failureText = error.localizedDescription
@@ -770,6 +770,24 @@ final class TunnelController: ObservableObject {
             }
         }
         return error.localizedDescription
+    }
+    // iOS15 兼容：结构体 URLRequest 是 iOS16 才引入的；这里改用 NSMutableURLRequest
+    // + completion 版 dataTask（两代 SDK 下都只走 ObjC 桥接，不依赖 iOS16 Swift 符号）。
+    private func fetchBody(_ request: NSMutableURLRequest) async -> Data? {
+        await withCheckedContinuation { cont in
+            URLSession.shared.dataTask(with: request as URLRequest) { data, _, _ in
+                cont.resume(returning: data)
+            }.resume()
+        }
+    }
+
+    private func fetchThrowing(_ request: NSMutableURLRequest) async throws -> Data? {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data?, Error>) in
+            URLSession.shared.dataTask(with: request as URLRequest) { data, _, error in
+                if let error { cont.resume(throwing: error) }
+                else { cont.resume(returning: data) }
+            }.resume()
+        }
     }
 }
 
@@ -1041,25 +1059,5 @@ struct HostStat {
         count += 1
         lastExit = exit
     }
-
-    // iOS15 兼容：结构体 URLRequest 是 iOS16 才引入的；这里改用 NSMutableURLRequest
-    // + completion 版 dataTask（两代 SDK 下都只走 ObjC 桥接，不依赖 iOS16 Swift 符号）。
-    private func fetchBody(_ request: NSMutableURLRequest) async -> Data? {
-        await withCheckedContinuation { cont in
-            URLSession.shared.dataTask(with: request as URLRequest) { data, _, _ in
-                cont.resume(returning: data)
-            }.resume()
-        }
-    }
-
-    private func fetchThrowing(_ request: NSMutableURLRequest) async throws -> Data? {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data?, Error>) in
-            URLSession.shared.dataTask(with: request as URLRequest) { data, _, error in
-                if let error { cont.resume(throwing: error) }
-                else { cont.resume(returning: data) }
-            }.resume()
-        }
-    }
-
 }
 
