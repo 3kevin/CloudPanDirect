@@ -426,7 +426,7 @@ final class ProxySession {
                 "stackGateway": meter.stackGateway,
                 "uptime": Int(Date().timeIntervalSince(meter.startedAt))
             ]
-            for (k, v) in (Self.globalStatsProvider?() ?? [:]) { payload[k] = v }
+            for (k, v) in (LocalProxyServer.globalStatsProvider?() ?? [:]) { payload[k] = v }
             let body = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
             let headStr = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
             client.send(content: Data(headStr.utf8) + body, completion: .contentProcessed { [weak self] _ in
