@@ -70,6 +70,48 @@ final class TunnelController: ObservableObject {
         Task { await refresh() }
     }
 
+
+    /// 通过扩展本地代理的 /__stats 端点取统计（HTTP，普通 socket，不依赖 NE IPC）。
+    private func fetchStatsOverHTTP() async -> Bool {
+        for host in [TunnelConstants.listenHost, TunnelConstants.tunnelAddress] {
+            guard let url = URL(string: "http://\(host):\(TunnelConstants.listenPort)/__stats") else { continue }
+            let req = NSMutableURLRequest(url: url)
+            req.timeoutInterval = 3
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            let data: Data? = await withCheckedContinuation { cont in
+                URLSession.shared.dataTask(with: req as URLRequest) { d, _, _ in
+                    cont.resume(returning: d)
+                }.resume()
+            }
+            guard let data,
+                  let payload = try? JSONDecoder().decode(TrafficPayload.self, from: data) else { continue }
+            applyTrafficPayload(payload)
+            trafficChannelNote = nil
+            return true
+        }
+        return false
+    }
+
+    private func applyTrafficPayload(_ payload: TrafficPayload) {
+        let now = Date()
+        var gatewayRate = 0.0
+        var directRate = 0.0
+        if let base = trafficBaseline {
+            let dt = max(0.25, now.timeIntervalSince(base.at))
+            gatewayRate = max(0, Double(payload.gateway - base.gateway) / dt)
+            directRate = max(0, Double(payload.direct - base.direct) / dt)
+        }
+        liveGatewayBytes = payload.gateway
+        liveDirectBytes = payload.direct
+        trafficBaseline = (now, payload.gateway, payload.direct)
+        gatewayRateNow = gatewayRate
+        directRateNow = directRate
+        trafficSeries.append(TrafficSample(at: now, gatewayRate: gatewayRate, directRate: directRate))
+        if trafficSeries.count > Self.trafficCapacity {
+            trafficSeries.removeFirst(trafficSeries.count - Self.trafficCapacity)
+        }
+    }
+
     /// 存活探测：走 diag 指令（与 traffic 不同的代码路径），判断扩展进程是否活着。
     private func probeAlive(_ session: NETunnelProviderSession) async -> Data? {
         await withCheckedContinuation { cont in
@@ -208,15 +250,13 @@ final class TunnelController: ObservableObject {
             // 三级定位：发送抛错 / traffic 无响应但 diag 存活 / IPC 完全不可达
             if let sendErr {
                 trafficChannelNote = "统计通道：\(sendErr)"
-            } else if let diag = await probeAlive(session),
-                      let obj = try? JSONSerialization.jsonObject(with: diag) as? [String: Any],
-                      (obj["running"] as? Bool) == true {
-                let conns = obj["proxyConnections"] as? Int ?? -1
-                let syn = obj["usTcp"] as? Int ?? -1
-                trafficChannelNote = "扩展存活但 traffic 无响应（代理连接\(conns)，TCP转发\(syn)）→ 疑似 traffic 解码/协议问题"
-            } else {
-                trafficChannelNote = "IPC 完全不可达：扩展进程可能已崩溃或未启动（VPN 开着但扩展死了）"
+                return
             }
+            // IPC 不可达 → 走本地代理的 /__stats HTTP 端点（普通 socket，不依赖 NE IPC）
+            if await fetchStatsOverHTTP() {
+                return
+            }
+            trafficChannelNote = "IPC 与本地 HTTP 统计均不可达"
             return
         }
         guard let payload = try? JSONDecoder().decode(TrafficPayload.self, from: data) else {

@@ -414,6 +414,24 @@ final class ProxySession {
     private func route(_ head: HTTPRequestHead) {
         let isConnect = head.method.uppercased() == "CONNECT"
 
+        // __stats 端点：主 App 用普通 socket 取统计，绕开 NE IPC（TrollStore 下 sendProviderMessage 不可达）
+        if !isConnect, head.target.hasPrefix("/__stats") {
+            let meter = TrafficMeter.shared
+            let payload: [String: Any] = [
+                "gateway": meter.gatewayBytes,
+                "direct": meter.directBytes,
+                "proxyGateway": meter.proxyGateway,
+                "stackGateway": meter.stackGateway,
+                "uptime": Int(Date().timeIntervalSince(meter.startedAt))
+            ]
+            let body = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
+            let headStr = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+            client.send(content: Data(headStr.utf8) + body, completion: .contentProcessed { [weak self] _ in
+                self?.close()
+            })
+            return
+        }
+
         let destination: (host: String, port: Int)
         if isConnect {
             destination = TemplateExpander.splitAuthority(head.target, defaultPort: 443)
