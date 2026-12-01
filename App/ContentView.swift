@@ -1106,7 +1106,29 @@ struct LiveLogView: View {
     }
 
     private func load() {
-        text = ProxyLog.recentLines(limit: 800).joined(separator: "\n")
+        var lines = ProxyLog.recentLines(limit: 800)
+        if lines.isEmpty {
+            // App Group 不可用（TrollStore）→ 直接从扩展 /__stats 取内存日志
+            let sema = DispatchSemaphore(value: 0)
+            for host in ["127.0.0.1", "198.18.0.1"] {
+                var fetched: [String]? = nil
+                guard let url = URL(string: "http://\(host):7078/__stats") else { continue }
+                var req = URLRequest(url: url)
+                req.timeoutInterval = 3
+                req.cachePolicy = .reloadIgnoringLocalCacheData
+                URLSession.shared.dataTask(with: req) { d, _, _ in
+                    defer { sema.signal() }
+                    if let d,
+                       let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                       let logs = obj["recentLog"] as? [String] {
+                        fetched = logs
+                    }
+                }.resume()
+                sema.wait()
+                if let fetched { lines = fetched; break }
+            }
+        }
+        text = lines.joined(separator: "\n")
     }
 }
 

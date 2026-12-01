@@ -664,18 +664,38 @@ final class TunnelController: ObservableObject {
     }
 
     func resetTraffic() async {
-        guard let session = manager?.connection as? NETunnelProviderSession else { return }
-        _ = try? await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data?, Error>) in
-            do {
-                try session.sendProviderMessage(Data("resetTraffic".utf8)) { data in
-                    cont.resume(returning: data)
+        var ipcOK = false
+        if let session = manager?.connection as? NETunnelProviderSession {
+            ipcOK = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+                do {
+                    try session.sendProviderMessage(Data("resetTraffic".utf8)) { data in
+                        cont.resume(returning: data != nil)
+                    }
+                } catch {
+                    cont.resume(returning: false)
                 }
-            } catch {
-                cont.resume(throwing: error)
             }
+        }
+        if !ipcOK {
+            await resetTrafficOverHTTP()
         }
         resetTrafficSeries()
         await refreshDiagnostics()
+    }
+
+    private func resetTrafficOverHTTP() async {
+        for host in [TunnelConstants.listenHost, TunnelConstants.tunnelAddress] {
+            guard let url = URL(string: "http://\(host):\(TunnelConstants.listenPort)/__reset") else { continue }
+            let req = NSMutableURLRequest(url: url)
+            req.timeoutInterval = 3
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            let ok: Bool = await withCheckedContinuation { cont in
+                URLSession.shared.dataTask(with: req as URLRequest) { _, resp, _ in
+                    cont.resume(returning: (resp as? HTTPURLResponse)?.statusCode == 200)
+                }.resume()
+            }
+            if ok { return }
+        }
     }
 
     /// 自检：发一个走系统网络的请求，再看扩展的代理连接数有没有涨。
@@ -748,7 +768,10 @@ final class TunnelController: ObservableObject {
     /// 扩展每关一条会话就落一行 `SESSION host=… exit=… up=… down=…`。
     func exportLog() async -> URL? {
         await refreshDiagnostics()
-        let full = ProxyLog.fullText()
+        var full = ProxyLog.fullText()
+        if full.isEmpty, let diagLines = diagnostics?.recentLog {
+            full = diagLines.joined(separator: "\n")
+        }
         let lines = full.components(separatedBy: "\n").filter { !$0.isEmpty }
 
         var stats: [String: HostStat] = [:]
