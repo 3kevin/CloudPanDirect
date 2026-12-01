@@ -916,7 +916,7 @@ struct ConfigEditorView: View {
                         if let message = onSave(text) {
                             errorText = message
                         } else {
-                            dismiss()
+                            presentationMode.wrappedValue.dismiss()
                         }
                     }
                 }
