@@ -70,6 +70,17 @@ final class TunnelController: ObservableObject {
         Task { await refresh() }
     }
 
+    /// 存活探测：走 diag 指令（与 traffic 不同的代码路径），判断扩展进程是否活着。
+    private func probeAlive(_ session: NETunnelProviderSession) async -> Data? {
+        await withCheckedContinuation { cont in
+            do {
+                try session.sendProviderMessage(Data("diag".utf8)) { cont.resume(returning: $0) }
+            } catch {
+                cont.resume(returning: nil)
+            }
+        }
+    }
+
     var isActive: Bool {
         switch status {
         case .connected, .connecting, .reasserting:
@@ -184,15 +195,28 @@ final class TunnelController: ObservableObject {
         }
         trafficPolling = true
         defer { trafficPolling = false }
+        var sendErr: String? = nil
         let data: Data? = await withCheckedContinuation { cont in
             do {
                 try session.sendProviderMessage(Data("traffic".utf8)) { cont.resume(returning: $0) }
             } catch {
                 cont.resume(returning: nil)
+                sendErr = "发送抛错：\(error.localizedDescription)"
             }
         }
         guard let data else {
-            trafficChannelNote = "统计通道：扩展对 traffic 指令无响应（隧道可能刚重启，稍候）"
+            // 三级定位：发送抛错 / traffic 无响应但 diag 存活 / IPC 完全不可达
+            if let sendErr {
+                trafficChannelNote = "统计通道：\(sendErr)"
+            } else if let diag = await probeAlive(session),
+                      let obj = try? JSONSerialization.jsonObject(with: diag) as? [String: Any],
+                      (obj["running"] as? Bool) == true {
+                let conns = obj["proxyConnections"] as? Int ?? -1
+                let syn = obj["usTcp"] as? Int ?? -1
+                trafficChannelNote = "扩展存活但 traffic 无响应（代理连接\(conns)，TCP转发\(syn)）→ 疑似 traffic 解码/协议问题"
+            } else {
+                trafficChannelNote = "IPC 完全不可达：扩展进程可能已崩溃或未启动（VPN 开着但扩展死了）"
+            }
             return
         }
         guard let payload = try? JSONDecoder().decode(TrafficPayload.self, from: data) else {
