@@ -429,18 +429,16 @@ struct ContentView: View {
     @ViewBuilder
 
     private var lanShareRow: some View {
-        Toggle("热点共享（局域网设备连代理）", isOn: Binding(
-            get: { controller.lanShare },
-            set: { newValue in Task { await controller.applyLanShare(newValue) } }
-        )) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("热点共享（局域网设备连代理）")
-                Text("开启后，热点/同一局域网的设备把 HTTP 代理设为「本机IP:7078」即可共享免流（个人热点的本机IP通常是 172.20.10.1）。重新连接隧道后生效。")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-            }
+        VStack(alignment: .leading, spacing: 2) {
+            Toggle("热点共享（局域网设备连代理）", isOn: Binding(
+                get: { controller.lanShare },
+                set: { newValue in Task { await controller.applyLanShare(newValue) } }
+            ))
+            .disabled(controller.isBusy)
+            Text("开启后，热点/同一局域网的设备把 HTTP 代理设为「本机IP:7078」即可共享免流（个人热点的本机IP通常是 172.20.10.1）。重新连接隧道后生效。")
+                .font(.caption2)
+                .foregroundColor(.secondary)
         }
-        .disabled(controller.isBusy)
     }
 
     private var trafficSection: some View {
@@ -1103,5 +1101,27 @@ struct LiveLogView: View {
 
     private func load() {
         text = ProxyLog.recentLines(limit: 800).joined(separator: "\n")
+    }
+}
+
+// MARK: - iOS14 兼容修饰符（iOS15 起才有对应 API，低版本静默跳过）
+
+extension View {
+    @ViewBuilder
+    func compatRowSeparatorHidden() -> some View {
+        if #available(iOS 15.0, *) {
+            self.listRowSeparator(.hidden)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func compatTextSelectionEnabled() -> some View {
+        if #available(iOS 15.0, *) {
+            self.textSelection(.enabled)
+        } else {
+            self
+        }
     }
 }
