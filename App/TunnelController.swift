@@ -112,6 +112,27 @@ final class TunnelController: ObservableObject {
         }
     }
 
+
+    /// 诊断的 HTTP 回退：直接取扩展本地代理 /__stats 的全量 JSON（与 diag 数据同构）。
+    private func fetchDiagnosticsOverHTTP() async -> Bool {
+        for host in [TunnelConstants.listenHost, TunnelConstants.tunnelAddress] {
+            guard let url = URL(string: "http://\(host):\(TunnelConstants.listenPort)/__stats") else { continue }
+            let req = NSMutableURLRequest(url: url)
+            req.timeoutInterval = 3
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            let data: Data? = await withCheckedContinuation { cont in
+                URLSession.shared.dataTask(with: req as URLRequest) { d, _, _ in
+                    cont.resume(returning: d)
+                }.resume()
+            }
+            guard let data,
+                  let decoded = try? JSONDecoder().decode(TunnelDiagnostics.self, from: data) else { continue }
+            diagnostics = decoded
+            return true
+        }
+        return false
+    }
+
     /// 存活探测：走 diag 指令（与 traffic 不同的代码路径），判断扩展进程是否活着。
     private func probeAlive(_ session: NETunnelProviderSession) async -> Data? {
         await withCheckedContinuation { cont in
@@ -531,6 +552,8 @@ final class TunnelController: ObservableObject {
             if let response, !response.isEmpty,
                let decoded = try? JSONDecoder().decode(TunnelDiagnostics.self, from: response) {
                 diagnostics = decoded
+            } else if await fetchDiagnosticsOverHTTP() {
+                // HTTP 通道已在内部填充 diagnostics
             } else {
                 diagnostics = TunnelDiagnostics.fallback(
                     config: config,

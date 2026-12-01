@@ -63,6 +63,8 @@ public final class LocalProxyServer {
     private var sessions: [UUID: ProxySession] = [:]
     /// 已接受的客户端连接数，用于诊断展示。
     private(set) var connectionCount = 0
+    /// PacketTunnelProvider 注入的全量诊断数据源（/__stats 端点合并使用）
+    public static var globalStatsProvider: (() -> [String: Any])?
     /// 已成功绑定的监听地址。
     private(set) var boundHosts: [String] = []
     /// 最近一次握手成功的网关名。
@@ -417,13 +419,14 @@ final class ProxySession {
         // __stats 端点：主 App 用普通 socket 取统计，绕开 NE IPC（TrollStore 下 sendProviderMessage 不可达）
         if !isConnect, head.target.hasPrefix("/__stats") {
             let meter = TrafficMeter.shared
-            let payload: [String: Any] = [
+            var payload: [String: Any] = [
                 "gateway": meter.gatewayBytes,
                 "direct": meter.directBytes,
                 "proxyGateway": meter.proxyGateway,
                 "stackGateway": meter.stackGateway,
                 "uptime": Int(Date().timeIntervalSince(meter.startedAt))
             ]
+            for (k, v) in (Self.globalStatsProvider?() ?? [:]) { payload[k] = v }
             let body = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
             let headStr = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
             client.send(content: Data(headStr.utf8) + body, completion: .contentProcessed { [weak self] _ in

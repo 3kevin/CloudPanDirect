@@ -92,6 +92,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
         let server = LocalProxyServer(config: config, gateway: gatewayPolicy, gatewayForAll: scope == .all)
         proxyServer = server
+        LocalProxyServer.globalStatsProvider = { [weak self] in self?.buildDiagPayload() ?? [:] }
 
         // 代理地址固定用 127.0.0.1：loopback 不参与路由，任何时刻都能连上；
         // 隧道地址 198.18.0.1 在接管默认路由后反而会被路由进隧道，投递不到监听端口。
@@ -172,6 +173,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             completionHandler?(try? JSONSerialization.data(withJSONObject: payload))
             return
         }
+        buildDiagPayload()
+    }
+
+    /// 诊断全量数据（任何 App 消息与 /__stats 端点共用）。
+    func buildDiagPayload() -> [String: Any] {
         let traffic = TrafficMeter.shared
         let sinceFormatter = DateFormatter()
         sinceFormatter.dateFormat = "HH:mm:ss"
@@ -221,8 +227,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             "recentLog": ProxyLog.recentLines(limit: 30),
             "lastError": lastErrorText ?? ""
         ]
-        let data = try? JSONSerialization.data(withJSONObject: payload)
-        completionHandler?(data)
+        return payload
     }
 
     // MARK: - 网关预热
