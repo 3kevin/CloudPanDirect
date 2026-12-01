@@ -61,18 +61,18 @@ struct ContentView: View {
                             Spacer()
                         }
                         .frame(maxWidth: .infinity)
-                        .listRowSeparator(.hidden)
+                        .compatRowSeparatorHidden()
                         if trafficLines.isEmpty {
                             Text(controller.scope == .all
                                  ? "全局代理已开启，但还没有流量经过。用 Safari 随便开个网页，这里会逐条出现：哪个站点 → 走了哪个网关、花了多少毫秒。"
                                  : "当前是「仅规则域名」模式，只有命中规则的连接会进代理。打开下面「接管全部网页流量」，整机流量才会逐条记在这里。")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundColor(.secondary)
                         } else {
                             ForEach(trafficLines, id: \.self) { line in
                                 Text(line)
-                                    .font(.caption.monospaced())
-                                    .textSelection(.enabled)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .compatTextSelectionEnabled()
                             }
                         }
                     }
@@ -85,7 +85,7 @@ struct ContentView: View {
                         } label: {
                             Image(systemName: showingTrafficLog ? "chevron.down" : "chevron.right")
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .foregroundColor(.secondary)
                         }
                         .buttonStyle(.borderless)
                     }
@@ -99,7 +99,7 @@ struct ContentView: View {
                     ForEach(RuleEngine.summaryLines(config: controller.config), id: \.self) { line in
                         Text(line)
                             .font(.callout)
-                            .textSelection(.enabled)
+                            .compatTextSelectionEnabled()
                     }
                 } label: {
                     Text("生效规则（\(RuleEngine.summaryLines(config: controller.config).count) 条）")
@@ -115,7 +115,7 @@ struct ContentView: View {
                             Spacer()
                             if controller.isActive && profile.kind == .pan {
                                 Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(.green)
+                                    .foregroundColor(.green)
                             }
                         }
                     }
@@ -128,7 +128,7 @@ struct ContentView: View {
                             Spacer()
                             if controller.isActive && profile.kind == .fraud {
                                 Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(.green)
+                                    .foregroundColor(.green)
                             }
                         }
                     }
@@ -141,7 +141,7 @@ struct ContentView: View {
                             Text("隧道内丢弃 QUIC（UDP 443）")
                             Text("丢掉 QUIC 后 App 会退回 TCP、走网关，视频更容易播且照样免流；语音/视频通话这类实时业务可能受影响。")
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .foregroundColor(.secondary)
                         }
                     }
                     .font(.callout)
@@ -150,59 +150,59 @@ struct ContentView: View {
                 Section("本次流量") {
                     HStack(spacing: 14) {
                         Text("当前免流 \(TrafficFormat.rate(controller.gatewayRateNow))")
-                            .font(.caption).foregroundStyle(.green)
+                            .font(.caption).foregroundColor(.green)
                         Text("当前计费 \(TrafficFormat.rate(controller.directRateNow))")
-                            .font(.caption).foregroundStyle(.orange)
+                            .font(.caption).foregroundColor(.orange)
                         Spacer()
                         Text(controller.trafficSeries.isEmpty
                              ? "等待采样…"
                              : "最近 \(controller.trafficSeries.count) 秒")
-                            .font(.caption2).foregroundStyle(.secondary)
+                            .font(.caption2).foregroundColor(.secondary)
                     }
                     if let d = controller.diagnostics {
                         HStack(alignment: .top) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("免流（走网关）").font(.caption2).foregroundStyle(.secondary)
+                                Text("免流（走网关）").font(.caption2).foregroundColor(.secondary)
                                 Text(TrafficFormat.bytes(controller.liveGatewayBytes))
                                     .font(.title3.weight(.semibold))
-                                    .foregroundStyle(.green)
+                                    .foregroundColor(.green)
                             }
                             Spacer()
                             VStack(alignment: .trailing, spacing: 2) {
-                                Text("计费（没走网关）").font(.caption2).foregroundStyle(.secondary)
+                                Text("计费（没走网关）").font(.caption2).foregroundColor(.secondary)
                                 Text(TrafficFormat.bytes(controller.liveDirectBytes))
                                     .font(.title3.weight(.semibold))
-                                    .foregroundStyle(.orange)
+                                    .foregroundColor(.orange)
                             }
                         }
                         Text(controller.trafficSummaryText)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundColor(.secondary)
                         Text(d.trafficBreakdownText)
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .foregroundColor(.secondary)
                     } else {
                         Text("正在读隧道计数…（开隧道后自动更新）")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundColor(.secondary)
                     }
                     HStack(spacing: 6) {
                         Text("当前 IP")
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .foregroundColor(.secondary)
                         Text(controller.currentIP ?? "读取中…")
                             .font(.system(.caption, design: .monospaced))
-                            .textSelection(.enabled)
+                            .compatTextSelectionEnabled()
                         Spacer()
                     }
                     if controller.currentIP == nil, let note = controller.currentIPNote {
                         Text(note)
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .foregroundColor(.secondary)
                     }
                     Text("计数只算这条隧道真正转发的字节（上、下行都算）。断开隧道后归零。")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(.secondary)
                 }
 
                 gatewaySection(.pan, isExpanded: $showingPanGateway, rows: $panRows)
@@ -218,10 +218,10 @@ struct ContentView: View {
                          ? "每一台 App 的 HTTP/HTTPS 都先经本地代理，再由代理转给联通网关（全站免流尝试；网关连不上会自动回退直连）。"
                          : "所有 HTTP/HTTPS 仍经本地代理，但只有规则点名的域名（\(controller.config.matchHosts.isEmpty ? "当前未配置" : controller.config.matchHosts.joined(separator: "、"))）交给联通网关，其余由代理直连。")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(.secondary)
                     Text("隧道会接管默认路由（否则系统代理不生效）：HTTP/HTTPS 全部交给本地代理转发，顶栏日志逐条记录出口与耗时。代价是 UDP 与非 HTTP 的 TCP（游戏、语音）会被丢掉。")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(.secondary)
                     Toggle("接管默认路由（关掉后其它 App 恢复正常）", isOn: Binding(
                         get: { controller.takeOverRoute },
                         set: { newValue in Task { await controller.applyRouteTakeover(newValue) } }
@@ -231,10 +231,10 @@ struct ContentView: View {
                          ? "开启：网页走本地代理（日志逐条）。代价是进隧道的 UDP / 私有协议被丢——腾讯视频离线下载、游戏、语音正是这类，会表现为「网页能开、App 没网」。"
                          : "关闭：隧道不抢任何流量，腾讯视频下载、游戏、语音全部正常；但系统代理不生效，网页也不走代理，日志会停。")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(.secondary)
                     Text("隧道不接管任何 IP 路由，所以打开这个开关也不会断网。代价是绕过系统代理的流量（HTTP/3、自定义协议）不会免流，仍然按原样直连。")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(.secondary)
                 } label: {
                     Text("代理范围")
                 }
@@ -254,14 +254,14 @@ struct ContentView: View {
                     if let exportStatus {
                         Text(exportStatus)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundColor(.secondary)
                     }
                     Text("导出的是纯文本单文件：设备与隧道状态、免流/计费总量、按域名汇总（每个域名走网关多少、直连多少）、最近 300 条连接明细，以及扩展日志全文。上面「按域名汇总」就是「哪些没免」的答案；用微信/AirDrop/存储到文件发回来即可。")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(.secondary)
                     Text("日志只保留最近 3000 行（约 768KB），攒太多会自动裁掉最旧的；清空日志会连这些一起清掉。")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(.secondary)
                 }
 
                 Section("诊断") {
@@ -271,8 +271,8 @@ struct ContentView: View {
                     if let text = controller.selfTestText {
                         Text(text)
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
+                            .foregroundColor(.secondary)
+                            .compatTextSelectionEnabled()
                     }
                     if let d = controller.diagnostics {
                         DisclosureGroup(isExpanded: $showingDiagDetail) {
@@ -310,24 +310,24 @@ struct ContentView: View {
                                     ForEach(Array(log.enumerated()), id: \.offset) { _, line in
                                         Text(line)
                                             .font(.system(.caption2, design: .monospaced))
-                                            .foregroundStyle(.secondary)
-                                            .textSelection(.enabled)
+                                            .foregroundColor(.secondary)
+                                            .compatTextSelectionEnabled()
                                     }
                                 } label: {
                                     Text("扩展日志（App Group · 最近 \(log.count) 条）")
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundColor(.secondary)
                                 }
                             }
                         } label: {
                             Text("运行诊断（App Group / 扩展 / 路由 / 计数）")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundColor(.secondary)
                         }
                     } else {
                         Text(controller.diagnosticHint)
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundColor(.secondary)
                     }
                 }
 
@@ -345,7 +345,7 @@ struct ContentView: View {
                 Section("使用说明") {
                     Text("隧道会接管默认路由并下发系统代理（这是系统代理生效的前提），HTTP/HTTPS 全部经本地代理转发：命中规则的走联通网关，没命中的直连。UDP 与非 HTTP 的 TCP 不在代理范围内，会被丢掉——这是系统级代理方案的固有代价。若扩展发现隧道里有网页 SYN 泄漏且代理零连接（说明系统没采纳代理），会自动回退为不接管路由，保证设备仍能上网。首次使用需在系统设置里允许 VPN 配置，并在开发者证书处信任本应用。")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(.secondary)
                 }
             }
             .navigationTitle("联通直连")
@@ -374,15 +374,15 @@ struct ContentView: View {
             .sheet(item: $exportFile) { file in
                 ShareSheet(items: [file.url])
             }
-            .alert("提示", isPresented: alertBinding) {
-                Button("好", role: .cancel) {}
-            } message: {
-                Text(alertMessage ?? "")
+            .alert(isPresented: alertBinding) {
+                Alert(title: Text("提示"),
+                      message: Text(alertMessage ?? ""),
+                      dismissButton: .default(Text("好")))
             }
-            .alert("自检结果", isPresented: selfCheckAlertBinding) {
-                Button("知道了", role: .cancel) {}
-            } message: {
-                Text(selfCheckAlert ?? "")
+            .alert(isPresented: selfCheckAlertBinding) {
+                Alert(title: Text("自检结果"),
+                      message: Text(selfCheckAlert ?? ""),
+                      dismissButton: .default(Text("知道了")))
             }
             .onChange(of: controller.errorMessage) { newValue in
                 if let newValue {
@@ -390,14 +390,17 @@ struct ContentView: View {
                     controller.errorMessage = nil
                 }
             }
-            .task {
-                while !Task.isCancelled {
-                    refreshTrafficLog()
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+            .onAppear {
+                // iOS14 兼容：无 .task 修饰符；主界面常驻，直接起常驻轮询任务
+                Task {
+                    while !Task.isCancelled {
+                        refreshTrafficLog()
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    }
                 }
             }
-            .task {
-                await controller.fetchCurrentIP()
+            .onAppear {
+                Task { await controller.fetchCurrentIP() }
             }
         }
     }
@@ -456,7 +459,7 @@ struct ContentView: View {
                      ? "配置 svpn.json · 后缀 hydownload.pan.wo.cn · 云盘官方 + 五个联通网关"
                      : "配置 fraud-svpn.json · 后缀 \(fraudVariant == 0 ? fraudSuffixA : fraudSuffixB) · 五个联通网关")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundColor(.secondary)
             }
         }
         .disabled(controller.isBusy)
@@ -669,7 +672,7 @@ struct ContentView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Text("免流出口（\(kind == .pan ? "云盘直连" : "反诈直连")）")
-                            .foregroundStyle(.primary)
+                            .foregroundColor(.primary)
                         Spacer()
                     }
                 }
@@ -690,7 +693,7 @@ struct ContentView: View {
                 } label: {
                     Image(systemName: isExpanded.wrappedValue ? "chevron.down" : "chevron.right")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(.secondary)
                 }
                 .buttonStyle(.borderless)
             }
@@ -721,12 +724,12 @@ struct ContentView: View {
                             Image(systemName: "trash")
                         }
                         .buttonStyle(.borderless)
-                        .foregroundStyle(.red)
+                        .foregroundColor(.red)
                     }
                     HStack(spacing: 12) {
                         Text(gatewayLatencyText(kind, row))
                             .font(.system(.caption2, design: .monospaced))
-                            .foregroundStyle(gatewayLatencyColor(row))
+                            .foregroundColor(gatewayLatencyColor(row))
                         Button("测延迟") {
                             Task { await controller.measureGateway(host: row.host, port: Int(row.port) ?? 443) }
                         }
@@ -750,7 +753,7 @@ struct ContentView: View {
                 HStack(spacing: 6) {
                     Text("A")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(.secondary)
                         .frame(width: 14)
                     TextField("A 后缀", text: $draftSuffixA)
                         .font(.system(.caption2, design: .monospaced))
@@ -760,7 +763,7 @@ struct ContentView: View {
                 HStack(spacing: 6) {
                     Text("B")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(.secondary)
                         .frame(width: 14)
                     TextField("B 后缀", text: $draftSuffixB)
                         .font(.system(.caption2, design: .monospaced))
@@ -771,7 +774,7 @@ struct ContentView: View {
                     .font(.caption)
                 Text("后缀就是 CONNECT 里 `@` 后面那段白名单域名。A 默认 dm.wo.com.cn，B 默认 dm.wo.com.cn:18080（B 是带端口的变体）。改完点保存，会一起写进反诈配置的 https 模板，「当前使用的配置」里能看到。")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundColor(.secondary)
             }
             HStack(spacing: 12) {
                 Button("添加网关") {
@@ -786,15 +789,15 @@ struct ContentView: View {
                 .font(.caption)
                 .buttonStyle(.borderless)
             }
-            .listRowSeparator(.hidden)
+            .compatRowSeparatorHidden()
             if let gatewaySaveNote {
                 Text(gatewaySaveNote)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundColor(.secondary)
             }
             Text("\(kind == .pan ? "云盘" : "反诈")这套出口按顺序尝试，连不上自动换下一个，走完一圈才回退直连。改完点「保存网关列表」，重连隧道后生效。")
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundColor(.secondary)
             }
         }
     }
@@ -890,7 +893,7 @@ struct ConfigEditorView: View {
                 if let errorText {
                     Text(errorText)
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundColor(.red)
                 }
                 TextEditor(text: $text)
                     .font(.system(.footnote, design: .monospaced))
@@ -993,11 +996,11 @@ struct PresetConfigView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(summary)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(text)
                         .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
+                        .compatTextSelectionEnabled()
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding()
@@ -1034,8 +1037,8 @@ struct LiveLogView: View {
         NavigationView {
             ScrollView {
                 Text(text.isEmpty ? "日志还是空的（隧道还没产生流量）。" : text)
-                    .font(.caption.monospaced())
-                    .textSelection(.enabled)
+                    .font(.system(.caption, design: .monospaced))
+                    .compatTextSelectionEnabled()
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding()
             }
@@ -1049,12 +1052,33 @@ struct LiveLogView: View {
                     Button("完成") { dismiss() }
                 }
             }
-            .refreshable { load() }
-            .onAppear { load() }
+                .onAppear { load() }
         }
     }
 
     private func load() {
         text = ProxyLog.recentLines(limit: 800).joined(separator: "\n")
+    }
+}
+
+// MARK: - iOS14 兼容修饰符（iOS15 起才有对应 API，低版本静默跳过）
+
+extension View {
+    @ViewBuilder
+    func compatRowSeparatorHidden() -> some View {
+        if #available(iOS 15.0, *) {
+            self.listRowSeparator(.hidden)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func compatTextSelectionEnabled() -> some View {
+        if #available(iOS 15.0, *) {
+            self.textSelection(.enabled)
+        } else {
+            self
+        }
     }
 }
