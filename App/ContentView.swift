@@ -147,66 +147,7 @@ struct ContentView: View {
                     .font(.callout)
                 }
 
-                Section(header: Text("本次流量")) {
-                    HStack(spacing: 14) {
-                        Text("当前免流 \(TrafficFormat.rate(controller.gatewayRateNow))")
-                            .font(.caption).foregroundColor(.green)
-                        Text("当前计费 \(TrafficFormat.rate(controller.directRateNow))")
-                            .font(.caption).foregroundColor(.orange)
-                        Spacer()
-                        Text(controller.trafficSeries.isEmpty
-                             ? "等待采样…"
-                             : "最近 \(controller.trafficSeries.count) 秒")
-                            .font(.caption2).foregroundColor(.secondary)
-                    }
-                    if let note = controller.trafficChannelNote {
-                        Text(note).font(.caption2).foregroundColor(.red)
-                    }
-                    if let d = controller.diagnostics {
-                        HStack(alignment: .top) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("免流（走网关）").font(.caption2).foregroundColor(.secondary)
-                                Text(TrafficFormat.bytes(controller.liveGatewayBytes))
-                                    .font(.title3.weight(.semibold))
-                                    .foregroundColor(.green)
-                            }
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text("计费（没走网关）").font(.caption2).foregroundColor(.secondary)
-                                Text(TrafficFormat.bytes(controller.liveDirectBytes))
-                                    .font(.title3.weight(.semibold))
-                                    .foregroundColor(.orange)
-                            }
-                        }
-                        Text(controller.trafficSummaryText)
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                        Text(d.trafficBreakdownText)
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                    } else {
-                        Text("正在读隧道计数…（开隧道后自动更新）")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                    HStack(spacing: 6) {
-                        Text("当前 IP")
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                        Text(controller.currentIP ?? "读取中…")
-                            .font(.system(.caption, design: .monospaced))
-                            .compatTextSelectionEnabled()
-                        Spacer()
-                    }
-                    if controller.currentIP == nil, let note = controller.currentIPNote {
-                        Text(note)
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                    }
-                    Text("计数只算这条隧道真正转发的字节（上、下行都算）。断开隧道后归零。")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                }
+                trafficSection
 
                 gatewaySection(.pan, isExpanded: $showingPanGateway, rows: $panRows)
                 gatewaySection(.fraud, isExpanded: $showingFraudGateway, rows: $fraudRows)
@@ -279,72 +220,7 @@ struct ContentView: View {
                         .foregroundColor(.secondary)
                 }
 
-                Section(header: Text("诊断")) {
-                    Button("自检：请求是否走了代理") {
-                        Task { await controller.runSelfTest() }
-                    }
-                    if let text = controller.selfTestText {
-                        Text(text)
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
-                            .compatTextSelectionEnabled()
-                    }
-                    if let d = controller.diagnostics {
-                        DisclosureGroup(isExpanded: $showingDiagDetail) {
-                            Text("App Group 可用：\(controller.appGroupAvailable ? "是" : "否")（否则扩展日志写不进也读不到）")
-                            Text("本地日志条数：\(controller.logLineCount)")
-                            Text("扩展运行：\(d.running ? "是" : "否")")
-                            Text("网络设置下发：\(d.settingsApplied ? "成功" : "未完成")\(d.settingsApplied || d.lastError.isEmpty ? "" : "（原因：\(d.lastError)）")")
-                            Text("代理范围：\(d.scopeText)")
-                            Text("免流出口：\(d.gatewayText)")
-                            Text("网关探测：\(d.gatewayProbe ?? "未测")（白名单域名 / 真实目标）")
-                            Text("APK 出口探测：\(d.apkExitProbe ?? "未测")（220.181.7.1 五种形态）")
-                            Text("网关出口：\(d.gatewayExits ?? "未测")（真正建成隧道的条数）")
-                            Text("网关并发：\(d.gatewaySlot ?? "未测")（软上限，实测单网关 32 条并发全通）")
-                            Text("流量细项：\(d.trafficBreakdownText)｜计费总量 \(d.trafficDirectText)")
-                            Text("网关列表：\(d.gatewayServersText)")
-                            Text("当前网关：\(d.activeGatewayText)")
-                            Text("代理地址：\(d.listenHost):\(d.listenPort)")
-                            Text("代理地址走法：\(d.addressModeText)")
-                            Text("系统代理：\(controller.systemProxyText ?? "读取中…")")
-                            Text("接管默认路由：\(d.fullTunnel ? "是" : "否")\(d.autoReverted == true ? "（已自动回退：系统没采纳代理）" : "")")
-                            Text("隧道内网页 SYN：\(d.webSynLeaked ?? 0)（正常应为 0，非 0 说明 HTTP 连接绕过了代理）")
-                            Text("隧道内 UDP 包：\(d.udpPackets ?? 0)（腾讯视频离线下载、QUIC、语音都在这类）")
-                            Text("用户态栈：TCP \(d.usTcp ?? 0) 条 / UDP \(d.usUdp ?? 0) 个 / 丢弃 \(d.usDropped ?? 0)（非零=这些流量已被转发，不再丢）")
-                            Text("用户态栈免流：走网关成功 \(d.usGwTcp ?? 0) / 失败 \(d.usGwFail ?? 0) / 直连 \(d.usDirect ?? 0) / 无域名直连 \(d.usHostMiss ?? 0)（成功=这些 TCP 已经走联通网关）")
-                            Text("扩展出网：\(d.extProbe ?? "未测")（接管路由后扩展自己还能不能出网）")
-                            Text("已绑定监听：\(d.boundHostsText)")
-                            Text("改写域名：\(d.matchHostsText)")
-                            Text("代理连接数：\(d.proxyConnections)")
-                            Text("隧道内 IP 包：\(d.packetCount)（接管路由后只该有 UDP 等非 HTTP 流量）")
-                            if !d.lastError.isEmpty {
-                                Text("\(d.running ? "最近错误" : "扩展响应")：\(d.lastError)")
-                            }
-                            if let log = d.recentLog, !log.isEmpty {
-                                DisclosureGroup(isExpanded: $showingExtLog) {
-                                    ForEach(Array(log.enumerated()), id: \.offset) { _, line in
-                                        Text(line)
-                                            .font(.system(.caption2, design: .monospaced))
-                                            .foregroundColor(.secondary)
-                                            .compatTextSelectionEnabled()
-                                    }
-                                } label: {
-                                    Text("扩展日志（App Group · 最近 \(log.count) 条）")
-                                        .font(.caption)
-                                        .foregroundColor(.secondary)
-                                }
-                            }
-                        } label: {
-                            Text("运行诊断（App Group / 扩展 / 路由 / 计数）")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
-                    } else {
-                        Text(controller.diagnosticHint)
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
-                    }
-                }
+                diagnosticsSection
 
                 Section {
                     HStack {
@@ -677,6 +553,138 @@ struct ContentView: View {
     }
 
     @ViewBuilder
+    private var trafficSection: some View {
+        Section(header: Text("本次流量")) {
+                    HStack(spacing: 14) {
+                        Text("当前免流 \(TrafficFormat.rate(controller.gatewayRateNow))")
+                            .font(.caption).foregroundColor(.green)
+                        Text("当前计费 \(TrafficFormat.rate(controller.directRateNow))")
+                            .font(.caption).foregroundColor(.orange)
+                        Spacer()
+                        Text(controller.trafficSeries.isEmpty
+                             ? "等待采样…"
+                             : "最近 \(controller.trafficSeries.count) 秒")
+                            .font(.caption2).foregroundColor(.secondary)
+                    }
+                    if let note = controller.trafficChannelNote {
+                        Text(note).font(.caption2).foregroundColor(.red)
+                    }
+                    if let d = controller.diagnostics {
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("免流（走网关）").font(.caption2).foregroundColor(.secondary)
+                                Text(TrafficFormat.bytes(controller.liveGatewayBytes))
+                                    .font(.title3.weight(.semibold))
+                                    .foregroundColor(.green)
+                            }
+                            Spacer()
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text("计费（没走网关）").font(.caption2).foregroundColor(.secondary)
+                                Text(TrafficFormat.bytes(controller.liveDirectBytes))
+                                    .font(.title3.weight(.semibold))
+                                    .foregroundColor(.orange)
+                            }
+                        }
+                        Text(controller.trafficSummaryText)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Text(d.trafficBreakdownText)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    } else {
+                        Text("正在读隧道计数…（开隧道后自动更新）")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    HStack(spacing: 6) {
+                        Text("当前 IP")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                        Text(controller.currentIP ?? "读取中…")
+                            .font(.system(.caption, design: .monospaced))
+                            .compatTextSelectionEnabled()
+                        Spacer()
+                    }
+                    if controller.currentIP == nil, let note = controller.currentIPNote {
+                        Text(note)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                    Text("计数只算这条隧道真正转发的字节（上、下行都算）。断开隧道后归零。")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+    }
+
+    private var diagnosticsSection: some View {
+        Section(header: Text("诊断")) {
+                    Button("自检：请求是否走了代理") {
+                        Task { await controller.runSelfTest() }
+                    }
+                    if let text = controller.selfTestText {
+                        Text(text)
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                            .compatTextSelectionEnabled()
+                    }
+                    if let d = controller.diagnostics {
+                        DisclosureGroup(isExpanded: $showingDiagDetail) {
+                            Text("App Group 可用：\(controller.appGroupAvailable ? "是" : "否")（否则扩展日志写不进也读不到）")
+                            Text("本地日志条数：\(controller.logLineCount)")
+                            Text("扩展运行：\(d.running ? "是" : "否")")
+                            Text("网络设置下发：\(d.settingsApplied ? "成功" : "未完成")\(d.settingsApplied || d.lastError.isEmpty ? "" : "（原因：\(d.lastError)）")")
+                            Text("代理范围：\(d.scopeText)")
+                            Text("免流出口：\(d.gatewayText)")
+                            Text("网关探测：\(d.gatewayProbe ?? "未测")（白名单域名 / 真实目标）")
+                            Text("APK 出口探测：\(d.apkExitProbe ?? "未测")（220.181.7.1 五种形态）")
+                            Text("网关出口：\(d.gatewayExits ?? "未测")（真正建成隧道的条数）")
+                            Text("网关并发：\(d.gatewaySlot ?? "未测")（软上限，实测单网关 32 条并发全通）")
+                            Text("流量细项：\(d.trafficBreakdownText)｜计费总量 \(d.trafficDirectText)")
+                            Text("网关列表：\(d.gatewayServersText)")
+                            Text("当前网关：\(d.activeGatewayText)")
+                            Text("代理地址：\(d.listenHost):\(d.listenPort)")
+                            Text("代理地址走法：\(d.addressModeText)")
+                            Text("系统代理：\(controller.systemProxyText ?? "读取中…")")
+                            Text("接管默认路由：\(d.fullTunnel ? "是" : "否")\(d.autoReverted == true ? "（已自动回退：系统没采纳代理）" : "")")
+                            Text("隧道内网页 SYN：\(d.webSynLeaked ?? 0)（正常应为 0，非 0 说明 HTTP 连接绕过了代理）")
+                            Text("隧道内 UDP 包：\(d.udpPackets ?? 0)（腾讯视频离线下载、QUIC、语音都在这类）")
+                            Text("用户态栈：TCP \(d.usTcp ?? 0) 条 / UDP \(d.usUdp ?? 0) 个 / 丢弃 \(d.usDropped ?? 0)（非零=这些流量已被转发，不再丢）")
+                            Text("用户态栈免流：走网关成功 \(d.usGwTcp ?? 0) / 失败 \(d.usGwFail ?? 0) / 直连 \(d.usDirect ?? 0) / 无域名直连 \(d.usHostMiss ?? 0)（成功=这些 TCP 已经走联通网关）")
+                            Text("扩展出网：\(d.extProbe ?? "未测")（接管路由后扩展自己还能不能出网）")
+                            Text("已绑定监听：\(d.boundHostsText)")
+                            Text("改写域名：\(d.matchHostsText)")
+                            Text("代理连接数：\(d.proxyConnections)")
+                            Text("隧道内 IP 包：\(d.packetCount)（接管路由后只该有 UDP 等非 HTTP 流量）")
+                            if !d.lastError.isEmpty {
+                                Text("\(d.running ? "最近错误" : "扩展响应")：\(d.lastError)")
+                            }
+                            if let log = d.recentLog, !log.isEmpty {
+                                DisclosureGroup(isExpanded: $showingExtLog) {
+                                    ForEach(Array(log.enumerated()), id: \.offset) { _, line in
+                                        Text(line)
+                                            .font(.system(.caption2, design: .monospaced))
+                                            .foregroundColor(.secondary)
+                                            .compatTextSelectionEnabled()
+                                    }
+                                } label: {
+                                    Text("扩展日志（App Group · 最近 \(log.count) 条）")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+                        } label: {
+                            Text("运行诊断（App Group / 扩展 / 路由 / 计数）")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    } else {
+                        Text(controller.diagnosticHint)
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    }
+                }
+    }
+
     private func gatewaySection(_ kind: ProxyProfileKind,
                                 isExpanded: Binding<Bool>,
                                 rows: Binding<[GatewayRow]>) -> some View {
