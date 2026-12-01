@@ -227,6 +227,9 @@ public enum ProxyLog {
     /// 文件体积上限，超过才裁一次；平时都是纯追加，不再每条日志重写整个文件。
     private static let maxBytes = 512 * 1024
     private static let fileName = "proxy.log"
+    /// 内存环形缓冲：App Group 容器不可用（TrollStore 免签环境）时日志兜底。
+    private static var memoryLines: [String] = []
+    private static let memoryLimit = 3000
 
     public static func info(_ message: String) {
         logger.info("\(message, privacy: .public)")
@@ -249,15 +252,20 @@ public enum ProxyLog {
 
     /// 读最近若干条日志，供 App 诊断区展示。
     public static func recentLines(limit: Int = 40) -> [String] {
-        guard let url = fileURL(), let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
-        let lines = text.components(separatedBy: "\n").filter { !$0.isEmpty }
-        return Array(lines.suffix(max(1, limit)))
+        if let url = fileURL(), let text = try? String(contentsOf: url, encoding: .utf8) {
+            let lines = text.components(separatedBy: "\n").filter { !$0.isEmpty }
+            if !lines.isEmpty { return Array(lines.suffix(max(1, limit))) }
+        }
+        // App Group 不可用 → 读内存缓冲（扩展进程内为全量日志）
+        return Array(memoryLines.suffix(max(1, limit)))
     }
 
     /// 日志全文，供「导出诊断日志」整份带走。
     public static func fullText() -> String {
-        guard let url = fileURL(), let text = try? String(contentsOf: url, encoding: .utf8) else { return "" }
-        return text
+        if let url = fileURL(), let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty {
+            return text
+        }
+        return memoryLines.joined()
     }
 
     public static func clearFile() {
@@ -267,6 +275,14 @@ public enum ProxyLog {
 
     private static func append(_ level: String, _ message: String) {
         queue.async {
+            // 内存缓冲先记一份（有上限），保证 App Group 不可用时日志仍可经 /__stats 取回。
+            let flat0 = message
+                .replacingOccurrences(of: "\r\n", with: " ⏎ ")
+                .replacingOccurrences(of: "\n", with: " ⏎ ")
+            memoryLines.append("\(timestamp()) \(level) \(flat0)")
+            if memoryLines.count > memoryLimit {
+                memoryLines.removeFirst(memoryLines.count - trimLines)
+            }
             guard let url = fileURL() else { return }
             // 一条日志一行：消息里的换行折成「⏎」，否则导出后按行解析会断。
             let flat = message

@@ -159,6 +159,8 @@ struct ContentView: View {
             .onAppear {
                 Task {
                     while !Task.isCancelled {
+                        // 先取诊断（含扩展内存日志），再刷新流量日志展示
+                        await controller.refreshDiagnostics()
                         refreshTrafficLog()
                         try? await Task.sleep(nanoseconds: 2_000_000_000)
                     }
@@ -172,7 +174,11 @@ struct ContentView: View {
 
     /// 从 App Group 的 proxy.log 里挑出 TRAFFIC 行，转成「时间 目标 → 出口」。
     private func refreshTrafficLog() {
-        let lines = ProxyLog.recentLines(limit: 300)
+        var lines = ProxyLog.recentLines(limit: 300)
+        // App Group 不可用（TrollStore）→ 本地无日志文件，改用诊断通道里扩展的内存日志
+        if lines.isEmpty, let diagLines = controller.diagnostics?.recentLog {
+            lines = diagLines
+        }
         var out: [String] = []
         for line in lines where line.contains(" TRAFFIC ") {
             let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
