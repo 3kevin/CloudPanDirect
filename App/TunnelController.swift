@@ -41,6 +41,8 @@ final class TunnelController: ObservableObject {
     @Published private(set) var preferredGatewayHost: String? = (ConfigStore.loadGateway() ?? .cloudPanDirect).preferredHost
     /// 实时流量曲线：最近 60 个采样点，每点 1 秒。
     @Published private(set) var trafficSeries: [TrafficSample] = []
+    /// 统计通道诊断：非 nil 表示取数失败，UI 会直接显示原因。
+    @Published private(set) var trafficChannelNote: String? = nil
     @Published private(set) var gatewayRateNow: Double = 0
     @Published private(set) var directRateNow: Double = 0
     static let trafficCapacity = 60
@@ -175,8 +177,11 @@ final class TunnelController: ObservableObject {
 
     /// 每秒向扩展要一次累计字节，用相邻两次的差值算速率。
     func pollTraffic() async {
-        guard isActive, !trafficPolling,
-              let session = manager?.connection as? NETunnelProviderSession else { return }
+        guard isActive, !trafficPolling else { return }
+        guard let session = manager?.connection as? NETunnelProviderSession else {
+            trafficChannelNote = "统计通道：会话类型异常（connection 不是 NETunnelProviderSession）"
+            return
+        }
         trafficPolling = true
         defer { trafficPolling = false }
         let data: Data? = await withCheckedContinuation { cont in
@@ -186,8 +191,15 @@ final class TunnelController: ObservableObject {
                 cont.resume(returning: nil)
             }
         }
-        guard let data,
-              let payload = try? JSONDecoder().decode(TrafficPayload.self, from: data) else { return }
+        guard let data else {
+            trafficChannelNote = "统计通道：扩展对 traffic 指令无响应（隧道可能刚重启，稍候）"
+            return
+        }
+        guard let payload = try? JSONDecoder().decode(TrafficPayload.self, from: data) else {
+            trafficChannelNote = "统计通道：扩展返回格式异常（\(data.count) 字节）"
+            return
+        }
+        trafficChannelNote = nil
         let now = Date()
         var gatewayRate = 0.0
         var directRate = 0.0

@@ -159,6 +159,9 @@ struct ContentView: View {
                              : "最近 \(controller.trafficSeries.count) 秒")
                             .font(.caption2).foregroundColor(.secondary)
                     }
+                    if let note = controller.trafficChannelNote {
+                        Text(note).font(.caption2).foregroundColor(.red)
+                    }
                     if let d = controller.diagnostics {
                         HStack(alignment: .top) {
                             VStack(alignment: .leading, spacing: 2) {
