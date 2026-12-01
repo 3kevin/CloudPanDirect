@@ -85,7 +85,20 @@ public final class LocalProxyServer {
 
     /// 先绑 `127.0.0.1`：这个地址在任何时刻都存在，隧道设置下发之前就能用。
     public func start(completion: @escaping (Bool) -> Void) {
-        startListener(host: TunnelConstants.listenHost, completion: completion)
+        startListener(host: TunnelConstants.listenHost) { ok in
+            completion(ok)
+            // 热点共享（Loon 式「允许局域网连接」）：本机就绪后再绑 0.0.0.0，
+            // 热点客户端把 HTTP 代理设为 本机热点IP:7078 即可走同一套免流改写。
+            if ok {
+                self.startListener(host: "0.0.0.0") { lanOK in
+                    if lanOK {
+                        ProxyLog.info("LAN 代理共享已开启：0.0.0.0:\(TunnelConstants.listenPort)")
+                    } else {
+                        ProxyLog.info("LAN 代理共享监听失败（不影响本机代理）")
+                    }
+                }
+            }
+        }
     }
 
     public func stop() {
