@@ -91,11 +91,11 @@ struct ContentView: View {
                     Text("隧道不接管任何 IP 路由，所以打开这个开关也不会断网。代价是绕过系统代理的流量（HTTP/3、自定义协议）不会免流，仍然按原样直连。")
                         .font(.caption2)
                         .foregroundColor(.secondary)
-                }
-
-                lanShareRow label: {
+                } label: {
                     Text("代理范围")
                 }
+
+                lanShareRow
 
                 exportSection
 
