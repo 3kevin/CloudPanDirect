@@ -618,11 +618,17 @@ final class TunnelController: ObservableObject {
     }
 
     private static func clearTemporaryFiles() {
+        // v98 [MAJOR] 修复：只删自己导出的文件，且移到后台线程
         let manager = FileManager.default
         let dir = manager.temporaryDirectory
-        guard let items = try? manager.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
-        for item in items {
-            try? manager.removeItem(at: item)
+        DispatchQueue.global(qos: .utility).async {
+            guard let items = try? manager.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+            for item in items {
+                let name = item.lastPathComponent
+                if name.hasPrefix("CloudPanDirect诊断") || name.hasPrefix("svpn") {
+                    try? manager.removeItem(at: item)
+                }
+            }
         }
     }
 
@@ -666,13 +672,26 @@ final class TunnelController: ObservableObject {
     func resetTraffic() async {
         var ipcOK = false
         if let session = manager?.connection as? NETunnelProviderSession {
+            // v98 [MAJOR] 修复：2 秒超时，扩展不回包时不再死等
             ipcOK = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+                let lock = NSLock()
+                var resumed = false
+                func finish(_ v: Bool) {
+                    lock.lock()
+                    if resumed { lock.unlock(); return }
+                    resumed = true
+                    lock.unlock()
+                    cont.resume(returning: v)
+                }
                 do {
-                    try session.sendProviderMessage(Data("resetTraffic".utf8)) { data in
-                        cont.resume(returning: data != nil)
+                    try session.sendProviderMessage(Data("resetTraffic".utf8)) { _ in
+                        finish(true)
                     }
                 } catch {
-                    cont.resume(returning: false)
+                    finish(false)
+                }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+                    finish(false)
                 }
             }
         }
