@@ -541,7 +541,13 @@ final class TunnelController: ObservableObject {
 
     /// 列表里的网关依次测一遍（串行，免得并发抢同一条蜂窝链路把数字测飘）。
     func measureAllGateways(_ endpoints: [GatewayEndpoint], kind: ProxyProfileKind = .pan) async {
+        // v103：同一 host:port 可能有多个别名（三个「北京X D」都是 39.156.69.198，
+        // 「保定联通B/C」都是 110.242.70.69），串行逐个测等于把同一个 IP 测三遍：
+        // 耗时翻倍，UI 上三个节点延迟还永远一样，选路等于瞎选。按 host:port 去重后再测。
+        var seen = Set<String>()
         for endpoint in endpoints {
+            let key = "\(endpoint.host):\(endpoint.port)"
+            guard seen.insert(key).inserted else { continue }
             await measureGateway(host: endpoint.host, port: endpoint.port, kind: kind)
         }
     }

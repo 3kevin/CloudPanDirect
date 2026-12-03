@@ -398,6 +398,8 @@
 				CODE_SIGN_ENTITLEMENTS = App/CloudPanDirect.entitlements;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = App/Info.plist;
+				MARKETING_VERSION = 102.0;
+				CURRENT_PROJECT_VERSION = 1;
 				PROVISIONING_PROFILE_SPECIFIER = "$(PROFILE_APP)";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				PRODUCT_BUNDLE_IDENTIFIER = app.sapodilla5177.pomegranate3482;
@@ -414,6 +416,8 @@
 				CODE_SIGN_ENTITLEMENTS = App/CloudPanDirect.entitlements;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = App/Info.plist;
+				MARKETING_VERSION = 102.0;
+				CURRENT_PROJECT_VERSION = 1;
 				PROVISIONING_PROFILE_SPECIFIER = "$(PROFILE_APP)";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				PRODUCT_BUNDLE_IDENTIFIER = app.sapodilla5177.pomegranate3482;
@@ -429,6 +433,8 @@
 				CODE_SIGN_ENTITLEMENTS = Tunnel/CloudPanDirectTunnel.entitlements;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Tunnel/Info.plist;
+				MARKETING_VERSION = 102.0;
+				CURRENT_PROJECT_VERSION = 1;
 				PROVISIONING_PROFILE_SPECIFIER = "$(PROFILE_EXT)";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
 				PRODUCT_BUNDLE_IDENTIFIER = app.sapodilla5177.pomegranate3482.tunnel;
@@ -445,6 +451,8 @@
 				CODE_SIGN_ENTITLEMENTS = Tunnel/CloudPanDirectTunnel.entitlements;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Tunnel/Info.plist;
+				MARKETING_VERSION = 102.0;
+				CURRENT_PROJECT_VERSION = 1;
 				PROVISIONING_PROFILE_SPECIFIER = "$(PROFILE_EXT)";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
 				PRODUCT_BUNDLE_IDENTIFIER = app.sapodilla5177.pomegranate3482.tunnel;

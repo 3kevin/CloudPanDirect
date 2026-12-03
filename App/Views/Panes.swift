@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// v90：从 ContentView 拆出来的弹层/面板（配置编辑、配置原文、实时日志、计费异常日志、自检建议）。
 
@@ -159,8 +160,11 @@ struct LiveLogView: View {
             .navigationTitle("当前日志")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
+                ToolbarItemGroup(placement: .navigationBarLeading) {
                     Button("刷新") { Task { await refresh() } }
+                    // v103：iOS14 没有 textSelection，日志要能一键复制走。
+                    Button("复制") { UIPasteboard.general.string = text }
+                        .disabled(text.isEmpty)
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("完成") { presentationMode.wrappedValue.dismiss() }
@@ -210,7 +214,9 @@ struct BillingAlertLogView: View {
             .navigationTitle("计费异常日志")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    // v103：刷新按钮补回来 —— iOS14 没有 .refreshable，这里原本只剩打开时加载一次。
+                    Button("刷新") { load() }
                     Button("完成") { presentationMode.wrappedValue.dismiss() }
                 }
             }

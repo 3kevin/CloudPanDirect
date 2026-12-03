@@ -215,6 +215,12 @@ else
   )
 fi
 
+# v103：版本号不再写死在 Info.plist —— CI 用 run number 当 build 号，本地默认 102.0 (1)。
+archive_args+=(
+  MARKETING_VERSION="${MARKETING_VERSION:-102.0}"
+  CURRENT_PROJECT_VERSION="${CURRENT_PROJECT_VERSION:-${GITHUB_RUN_NUMBER:-1}}"
+)
+
 xcodebuild "${archive_args[@]}"
 [ -d "$ARCHIVE_PATH" ] || die "归档目录未生成：$ARCHIVE_PATH"
 

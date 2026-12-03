@@ -35,6 +35,9 @@ struct ContentView: View {
     @State private var showingConfigSheet = false
     @State private var showingAdvanced = false
     @State private var showingDiagnostics = false
+    /// v103：iOS14 没有 `.task`，轮询改成常驻 Task —— 必须自己持有句柄并在消失时取消，
+    /// 否则每次视图重新出现都会多一条 2 秒循环（Task.isCancelled 永远为假）。
+    @State private var pollTask: Task<Void, Never>?
     /// v67：隧道内丢 QUIC（UDP 443）开关。存 App Group，扩展侧 2 秒刷新一次，拨完不用重开隧道。
     @AppStorage("us.dropQUIC", store: UserDefaults(suiteName: AppGroup.identifier)) private var dropQUIC = false
     /// v84：每条网关并发上限（4–32，默认 16）。总容量 = 该值 × 网关数，扩展侧 2 秒跟随，不用重连。
@@ -88,7 +91,9 @@ struct ContentView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
-                .padding(.bottom, 26)
+                // v103：底部 actionBar 走 overlay（iOS14 没有 safeAreaInset），高度约 74pt，
+                // 这里必须留够，否则最后一张卡片会被按钮条压住点不到。
+                .padding(.bottom, 96)
             }
             .background(palette.background.ignoresSafeArea())
             .navigationBarHidden(true)
@@ -149,20 +154,8 @@ struct ContentView: View {
                     controller.errorMessage = nil
                 }
             }
-            .onAppear {
-                Task {
-                    var tick = 0
-                    while !Task.isCancelled {
-                        tick += 1
-                        if tick % 3 == 1, showingTrafficLog { await refreshTrafficLog() }
-                        if tick % 3 == 0 { await controller.refreshDiagnostics() }
-                        try? await Task.sleep(nanoseconds: 2_000_000_000)
-                    }
-                }
-            }
-            .onAppear {
-                Task { await controller.fetchCurrentIP() }
-            }
+            .onAppear { startPolling() }
+            .onDisappear { stopPolling() }
             .preferredColorScheme(appearance.colorScheme)
         }
     }
@@ -287,6 +280,30 @@ struct ContentView: View {
             Text("百度").tag(ProxyProfileKind.baidu)
         }
         .pickerStyle(.segmented)
+    }
+
+    // MARK: - 轮询（v103：iOS14 兼容，自己持有 Task 句柄）
+
+    /// 每 2 秒刷一次诊断，日志展开时顺带刷日志。
+    /// 和原来的 `.task` 一样只跑一份：`pollTask != nil` 直接返回，避免视图反复出现时叠加。
+    private func startPolling() {
+        guard pollTask == nil else { return }
+        pollTask = Task {
+            await controller.fetchCurrentIP()
+            var tick = 0
+            while !Task.isCancelled {
+                tick += 1
+                if tick % 3 == 1, showingTrafficLog { await refreshTrafficLog() }
+                if tick % 3 == 0 { await controller.refreshDiagnostics() }
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+        }
+    }
+
+    /// 视图消失就取消，别把轮询留在后台空转。
+    private func stopPolling() {
+        pollTask?.cancel()
+        pollTask = nil
     }
 
     /// 底部常驻操作条：状态 + 启停。和方案卡分开，避免同屏两个动作区。
@@ -584,6 +601,13 @@ struct ContentView: View {
                 }
                 .font(.caption2)
                 .buttonStyle(.borderless)
+                // v103：iOS14 没有 textSelection，补一个复制入口，排障时不用截图。
+                Button("复制") {
+                    UIPasteboard.general.string = trafficLines.joined(separator: "\n")
+                }
+                .font(.caption2)
+                .buttonStyle(.borderless)
+                .disabled(trafficLines.isEmpty)
                 Text(showingTrafficLog ? "最近 \(trafficLines.count) 条 · 收起" : "最近 \(trafficLines.count) 条 · 展开")
                     .font(.caption2)
                     .foregroundColor(palette.subText)
