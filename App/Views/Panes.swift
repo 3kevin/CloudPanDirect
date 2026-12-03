@@ -48,7 +48,7 @@ struct ConfigEditorView: View {
                 TextEditor(text: $text)
                     .font(.system(.footnote, design: .monospaced))
                     .disableAutocorrection(true)
-                    .autocapitalization(.never)
+                    .autocapitalization(.none)
                     .overlay(
                         RoundedRectangle(cornerRadius: 8)
                             .stroke(Color.secondary.opacity(0.3))
@@ -152,7 +152,7 @@ struct LiveLogView: View {
         NavigationView {
             ScrollView {
                 Text(text.isEmpty ? "日志还是空的（隧道还没产生流量，或扩展还没回话）。" : text)
-                    .font(.caption.monospaced())
+                    .font(.system(.caption, design: .monospaced))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding()
             }
@@ -198,7 +198,7 @@ struct BillingAlertLogView: View {
                     NavigationLink(file.id) {
                         ScrollView {
                             Text(file.text)
-                                .font(.caption.monospaced())
+                                .font(.system(.caption, design: .monospaced))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding()
                         }

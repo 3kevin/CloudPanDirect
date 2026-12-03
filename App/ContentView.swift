@@ -92,7 +92,13 @@ struct ContentView: View {
             }
             .background(palette.background.ignoresSafeArea())
             .navigationBarHidden(true)
-            .safeAreaInset(edge: .bottom, spacing: 0) { actionBar }
+            .overlay(
+                VStack(spacing: 0) {
+                    Spacer()
+                    actionBar
+                }
+                .ignoresSafeArea(edges: .bottom)
+            )
             .sheet(isPresented: $showingLiveLog) { LiveLogView { await controller.recentLogLines(limit: 800) } }
             .sheet(isPresented: $showingPreset) { PresetConfigView(profile: profile) }
             .sheet(isPresented: $showingEditor) {
@@ -948,7 +954,7 @@ struct ContentView: View {
                             .font(.system(.caption2, design: .monospaced))
                             .keyboardType(.numbersAndPunctuation)
                             .disableAutocorrection(true)
-                            .autocapitalization(.never)
+                            .autocapitalization(.none)
                         TextField("端口", text: $row.port)
                             .font(.system(.caption2, design: .monospaced))
                             .keyboardType(.numberPad)
@@ -1014,7 +1020,7 @@ struct ContentView: View {
                     TextField("A 后缀", text: $draftSuffixA)
                         .font(.system(.caption2, design: .monospaced))
                         .disableAutocorrection(true)
-                        .autocapitalization(.never)
+                        .autocapitalization(.none)
                 }
                 HStack(spacing: 6) {
                     Text("B")
@@ -1024,7 +1030,7 @@ struct ContentView: View {
                     TextField("B 后缀", text: $draftSuffixB)
                         .font(.system(.caption2, design: .monospaced))
                         .disableAutocorrection(true)
-                        .autocapitalization(.never)
+                        .autocapitalization(.none)
                 }
                 Button("保存反诈后缀") { commitSuffixes() }
                     .font(.caption)

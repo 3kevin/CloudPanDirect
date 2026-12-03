@@ -34,7 +34,7 @@ struct DirectAllowlistView: View {
                     }
                     ForEach(rows, id: \.self) { domain in
                         HStack {
-                            Text(domain).font(.callout.monospaced())
+                            Text(domain).font(.system(.callout, design: .monospaced)))
                             Spacer()
                             Text("后缀匹配")
                                 .font(.caption2)
@@ -54,7 +54,7 @@ struct DirectAllowlistView: View {
                 Section {
                     HStack {
                         TextField("example.com", text: $input)
-                            .autocapitalization(.never)
+                            .autocapitalization(.none)
                             .disableAutocorrection(true)
                         Button("添加") { add() }
                             .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
