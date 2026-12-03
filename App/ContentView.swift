@@ -108,6 +108,11 @@ struct ContentView: View {
                             Task { await clearCache() }
                         }
                         .font(.callout)
+                        .foregroundColor(Color(UIColor { trait in
+                            trait.userInterfaceStyle == .dark
+                                ? UIColor(red: 0x33/255.0, green: 0xE6/255.0, blue: 0x9C/255.0, alpha: 1)
+                                : UIColor(red: 0x0D/255.0, green: 0xA6/255.0, blue: 0x75/255.0, alpha: 1)
+                        }))
                         Spacer()
                     }
                 }
