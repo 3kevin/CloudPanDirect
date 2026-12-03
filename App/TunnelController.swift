@@ -1075,7 +1075,7 @@ final class TunnelController: ObservableObject {
             case 2: return "配置已存在，先删掉系统 VPN 列表里的旧条目"
             case 3: return "扩展未启用"
             case 4: return "配置未就绪：描述文件与能力不匹配"
-            case 5: return "权限不足：需在弹窗里允许添加 VPN 配置"
+            case 5: return "权限不足（permission denied）：①系统弹窗要立刻点「允许」；②之前点过「不允许」的话，先到「设置→通用→VPN 与设备管理」删掉旧的 VPN 配置（或卸载本 App 重装）再点一次；③自签/TrollStore 安装时主 App 必须带 networkextension 权限——v105 已补，旧包会一直报这一条"
             default: return "隧道错误 \(ns.code)：\(ns.localizedDescription)"
             }
         }
