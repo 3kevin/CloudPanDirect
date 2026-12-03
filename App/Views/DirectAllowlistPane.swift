@@ -34,7 +34,7 @@ struct DirectAllowlistView: View {
                     }
                     ForEach(rows, id: \.self) { domain in
                         HStack {
-                            Text(domain).font(.system(.callout, design: .monospaced)))
+                            Text(domain).font(.system(.callout, design: .monospaced))
                             Spacer()
                             Text("后缀匹配")
                                 .font(.caption2)
