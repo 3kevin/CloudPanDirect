@@ -197,7 +197,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             "name": activeConfig.name,
             "note": activeConfig.note,
             "packetCount": packetCount,
-            "proxyConnections": proxyServer?.connectionCount ?? 0,
+            "proxyConnections": proxyServer?.connectionCountSnapshot() ?? 0,
             "settingsApplied": settingsApplied,
             "fullTunnel": routingEnabled,
             "autoReverted": autoReverted,
@@ -574,7 +574,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     private func checkLeak(force: Bool = false) {
         guard routingEnabled, !autoReverted else { return }
-        let connections = proxyServer?.connectionCount ?? 0
+        let connections = proxyServer?.connectionCountSnapshot() ?? 0
         // 旧判据要求「代理 0 连接」，结果接管后 3 条连接进来了、32 个网页 SYN 还是落进隧道，
         // 判据永远不成立，手机就一直是「半通半死」。改成看比例：泄漏显著多于代理连接就认输。
         // v26：只有「代理一条连接都没收到」时才认输。原来的判据是「泄漏数 > max(2, 连接数×3)」，
