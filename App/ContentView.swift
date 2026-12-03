@@ -114,10 +114,10 @@ struct ContentView: View {
             .sheet(item: $exportFile) { file in
                 ShareSheet(items: [file.url])
             }
-            .alert("提示", isPresented: alertBinding) {
-                Button("好", role: .cancel) {}
-            } message: {
-                Text(alertMessage ?? "")
+            .alert(isPresented: alertBinding) {
+                Alert(title: Text("提示"),
+                      message: Text(alertMessage ?? ""),
+                      dismissButton: .default(Text("好")))
             }
             .sheet(isPresented: $showingBillingLogs) { BillingAlertLogView() }
             .sheet(isPresented: $showingDirectAllowlist) { DirectAllowlistView() }
@@ -143,18 +143,19 @@ struct ContentView: View {
                     controller.errorMessage = nil
                 }
             }
-            .task {
-                var tick = 0
-                while !Task.isCancelled {
-                    tick += 1
-                    // v99：只有展开着才拉日志，避免每 6 秒向扩展要 800 行。
-                    if tick % 3 == 1, showingTrafficLog { await refreshTrafficLog() }
-                    if tick % 3 == 0 { await controller.refreshDiagnostics() }
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+            .onAppear {
+                Task {
+                    var tick = 0
+                    while !Task.isCancelled {
+                        tick += 1
+                        if tick % 3 == 1, showingTrafficLog { await refreshTrafficLog() }
+                        if tick % 3 == 0 { await controller.refreshDiagnostics() }
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    }
                 }
             }
-            .task {
-                await controller.fetchCurrentIP()
+            .onAppear {
+                Task { await controller.fetchCurrentIP() }
             }
             .preferredColorScheme(appearance.colorScheme)
         }
@@ -177,7 +178,7 @@ struct ContentView: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button("完成") { isPresented.wrappedValue = false }
                 }
             }
@@ -202,8 +203,7 @@ struct ContentView: View {
                     ForEach(ruleLines, id: \.self) { line in
                         Text(line)
                             .font(.system(size: 11.5))
-                            .foregroundStyle(palette.subText)
-                            .textSelection(.enabled)
+                            .foregroundColor(palette.subText)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -264,7 +264,7 @@ struct ContentView: View {
     private var header: some View {
         Text("直连免流")
             .font(.system(size: 25, weight: .bold))
-            .foregroundStyle(palette.text)
+            .foregroundColor(palette.text)
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.top, 2)
     }
@@ -290,12 +290,12 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(controller.isActive ? "隧道已生效" : "点右侧按钮开始免流")
                     .font(.callout.weight(.semibold))
-                    .foregroundStyle(controller.isActive ? palette.accent : palette.text)
+                    .foregroundColor(controller.isActive ? palette.accent : palette.text)
                 Text(controller.isActive
                      ? "系统代理已采纳 · 接管默认路由"
                      : "会先测这套出口的延迟")
                     .font(.caption2)
-                    .foregroundStyle(palette.subText)
+                    .foregroundColor(palette.subText)
             }
             Spacer(minLength: 8)
             Button { toggleScheme() } label: {
@@ -309,13 +309,13 @@ struct ContentView: View {
                 .padding(.horizontal, 18)
                 .padding(.vertical, 11)
                 .background(Capsule().fill(controller.isActive ? palette.warn.opacity(0.18) : palette.accent))
-                .foregroundStyle(controller.isActive ? palette.warn : Color.black.opacity(0.82))
+                .foregroundColor(controller.isActive ? palette.warn : Color.black.opacity(0.82))
             }
             .buttonStyle(.plain)
             .disabled(controller.isBusy)
         }
         .padding(12)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(UIColor.secondarySystemBackground)))
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(palette.stroke, lineWidth: 1)
         )
@@ -359,10 +359,10 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("丢弃 QUIC（UDP 443）")
                         .font(.callout)
-                        .foregroundStyle(palette.text)
+                        .foregroundColor(palette.text)
                     Text("丢掉后 App 退回 TCP 走网关，视频更容易播且照样免流；语音/视频通话可能受影响。")
                         .font(.caption2)
-                        .foregroundStyle(palette.subText)
+                        .foregroundColor(palette.subText)
                 }
             }
             Divider().overlay(palette.stroke)
@@ -372,10 +372,10 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("每条网关并发 \(gatewaySlotsPerHost) 条")
                         .font(.callout)
-                        .foregroundStyle(palette.text)
+                        .foregroundColor(palette.text)
                     Text("总容量 \(gatewaySlotsPerHost * max(1, activePolicy?.servers.count ?? 1)) 条；改完 2 秒生效，不用重连。")
                         .font(.caption2)
-                        .foregroundStyle(palette.subText)
+                        .foregroundColor(palette.subText)
                 }
             }
             Divider().overlay(palette.stroke)
@@ -383,10 +383,10 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("计费守护")
                         .font(.callout)
-                        .foregroundStyle(palette.text)
+                        .foregroundColor(palette.text)
                     Text("计费流量每跨过一次阈值：通知 + 存异常日志 + 自动重启隧道，30 分钟只触发一次。")
                         .font(.caption2)
-                        .foregroundStyle(palette.subText)
+                        .foregroundColor(palette.subText)
                 }
             }
             Stepper("阈值 \(controller.billingThresholdMB) MB",
@@ -413,12 +413,12 @@ struct ContentView: View {
                  ? "全部站点：每台 App 的 HTTP/HTTPS 先经本地代理，再转给联通网关；网关连不上自动回退直连。"
                  : "仅规则域名：只有规则点名的域名交给网关，其余由代理直连。")
                 .font(.caption2)
-                .foregroundStyle(palette.subText)
+                .foregroundColor(palette.subText)
             Text(controller.takeOverRoute
                  ? "接管路由：网页走本地代理并逐条记日志；代价是进隧道的 UDP / 私有协议会被丢（离线下载、游戏、语音）。"
                  : "不接管路由：腾讯视频下载、游戏、语音都正常；但系统代理不生效，网页也不走代理。")
                 .font(.caption2)
-                .foregroundStyle(palette.subText)
+                .foregroundColor(palette.subText)
         }
     }
 
@@ -428,11 +428,10 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("计费异常")
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(palette.warn)
+                        .foregroundColor(palette.warn)
                     Text(alertText)
                         .font(.caption2)
-                        .foregroundStyle(palette.subText)
-                        .textSelection(.enabled)
+                        .foregroundColor(palette.subText)
                     Button("清除") { controller.clearBillingAlert() }
                         .font(.caption2)
                 }
@@ -445,20 +444,17 @@ struct ContentView: View {
             if let text = controller.selfTestText {
                 Text(text)
                     .font(.caption2)
-                    .foregroundStyle(palette.subText)
-                    .textSelection(.enabled)
+                    .foregroundColor(palette.subText)
                 if !text.hasPrefix("系统代理已生效") {
                     Text(SelfCheckAdvice.text(for: text))
                         .font(.system(size: 10.5))
-                        .foregroundStyle(palette.warn)
-                        .textSelection(.enabled)
+                        .foregroundColor(palette.warn)
                 }
             }
             if let note = selfCheckNote {
                 Text(note)
                     .font(.system(size: 10.5))
-                    .foregroundStyle(palette.warn)
-                    .textSelection(.enabled)
+                    .foregroundColor(palette.warn)
             }
             if let d = controller.diagnostics {
                 Button {
@@ -467,11 +463,11 @@ struct ContentView: View {
                     HStack {
                         Text("运行诊断（App Group / 扩展 / 路由 / 计数）")
                             .font(.caption)
-                            .foregroundStyle(palette.subText)
+                            .foregroundColor(palette.subText)
                         Spacer()
                         Image(systemName: showingDiagDetail ? "chevron.up" : "chevron.down")
                             .font(.caption2)
-                            .foregroundStyle(palette.subText)
+                            .foregroundColor(palette.subText)
                     }
                     .contentShape(Rectangle())
                 }
@@ -513,7 +509,7 @@ struct ContentView: View {
                                     Image(systemName: showingExtLog ? "chevron.up" : "chevron.down")
                                 }
                                 .font(.caption2)
-                                .foregroundStyle(palette.subText)
+                                .foregroundColor(palette.subText)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -521,26 +517,24 @@ struct ContentView: View {
                                 ForEach(Array(log.enumerated()), id: \.offset) { _, line in
                                     Text(line)
                                         .font(.system(size: 10, design: .monospaced))
-                                        .foregroundStyle(palette.subText)
-                                        .textSelection(.enabled)
+                                        .foregroundColor(palette.subText)
                                 }
                             }
                         }
                     }
                     .font(.caption2)
-                    .foregroundStyle(palette.subText)
-                    .textSelection(.enabled)
+                    .foregroundColor(palette.subText)
                 }
             } else {
                 Text(controller.diagnosticsNote ?? controller.diagnosticHint)
                     .font(.caption2)
-                    .foregroundStyle(palette.subText)
+                    .foregroundColor(palette.subText)
             }
             Divider().overlay(palette.stroke)
             if controller.currentIP == nil, let note = controller.currentIPNote {
                 Text(note)
                     .font(.caption2)
-                    .foregroundStyle(palette.subText)
+                    .foregroundColor(palette.subText)
             }
             EntryRow(icon: "square.and.arrow.up", title: "导出诊断日志",
                      subtitle: "纯文本：状态 + 按域名汇总 + 最近 300 条 + 扩展日志",
@@ -548,12 +542,12 @@ struct ContentView: View {
             EntryRow(icon: "doc.text.magnifyingglass", title: "查看当前日志",
                      palette: palette) { showingLiveLog = true }
             if let exportStatus {
-                Text(exportStatus).font(.caption2).foregroundStyle(palette.subText)
+                Text(exportStatus).font(.caption2).foregroundColor(palette.subText)
             }
             // v98：按用户要求改成绿色，和「自检」这类可点动作区分开。
             Button("一键清除缓存") { Task { await clearCache() } }
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.accent)
+                .foregroundColor(palette.accent)
         }
     }
 
@@ -561,10 +555,10 @@ struct ContentView: View {
         CardContainer(palette: palette, title: "使用说明") {
             Text("流量三栏里的数字只算这条隧道真正转发的字节（上下行都算），断开后归零。")
                 .font(.caption2)
-                .foregroundStyle(palette.subText)
+                .foregroundColor(palette.subText)
             Text("隧道会接管默认路由并下发系统代理，HTTP/HTTPS 全部经本地代理转发：命中规则的走联通网关，没命中的直连；UDP 与非 HTTP 的 TCP 不在代理范围内会被丢掉，这是系统级代理方案的固有代价。若扩展发现网页 SYN 泄漏且代理零连接，会自动回退为不接管路由，保证设备仍能上网。首次使用需在系统设置里允许 VPN 配置。")
                 .font(.caption2)
-                .foregroundStyle(palette.subText)
+                .foregroundColor(palette.subText)
         }
     }
 
@@ -586,12 +580,12 @@ struct ContentView: View {
                 .buttonStyle(.borderless)
                 Text(showingTrafficLog ? "最近 \(trafficLines.count) 条 · 收起" : "最近 \(trafficLines.count) 条 · 展开")
                     .font(.caption2)
-                    .foregroundStyle(palette.subText)
+                    .foregroundColor(palette.subText)
                 Spacer(minLength: 8)
                 Button { showingTrafficLog.toggle() } label: {
                     Image(systemName: showingTrafficLog ? "chevron.up" : "chevron.down")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(palette.subText)
+                        .foregroundColor(palette.subText)
                         .frame(width: 34, height: 30)
                         .contentShape(Rectangle())
                 }
@@ -604,13 +598,12 @@ struct ContentView: View {
                          ? "还没有流量经过。用 Safari 随便开个网页，这里会逐条出现。"
                          : "当前只代理规则域名。打开「全部站点走免流网关」后，整机流量才会逐条记在这里。")
                         .font(.caption2)
-                        .foregroundStyle(palette.subText)
+                        .foregroundColor(palette.subText)
                 } else {
                     ForEach(trafficLines, id: \.self) { line in
                         Text(line)
                             .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(palette.subText)
-                            .textSelection(.enabled)
+                            .foregroundColor(palette.subText)
                     }
                 }
             }
@@ -919,7 +912,7 @@ struct ContentView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Text("网关（\(kind == .pan ? "云盘直连" : (kind == .fraud ? "反诈直连" : "百度直连"))）")
-                            .foregroundStyle(.primary)
+                            .foregroundColor(Color(UIColor.label))
                         Spacer()
                     }
                 }
@@ -940,7 +933,7 @@ struct ContentView: View {
                 } label: {
                     Image(systemName: isExpanded.wrappedValue ? "chevron.down" : "chevron.right")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(Color(UIColor.secondaryLabel))
                 }
                 .buttonStyle(.borderless)
             }
@@ -954,8 +947,8 @@ struct ContentView: View {
                         TextField("地址", text: $row.host)
                             .font(.system(.caption2, design: .monospaced))
                             .keyboardType(.numbersAndPunctuation)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
+                            .disableAutocorrection(true)
+                            .autocapitalization(.never)
                         TextField("端口", text: $row.port)
                             .font(.system(.caption2, design: .monospaced))
                             .keyboardType(.numberPad)
@@ -964,7 +957,7 @@ struct ContentView: View {
                         if controller.gatewayStatus[row.key] == 403 {
                             Text("403")
                                 .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(.white)
+                                .foregroundColor(.white)
                                 .padding(.horizontal, 4)
                                 .padding(.vertical, 1)
                                 .background(Capsule().fill(Color.red.opacity(0.85)))
@@ -986,13 +979,13 @@ struct ContentView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
-                        .foregroundStyle(.red)
+                        .foregroundColor(.red)
                         .accessibilityLabel("删除网关 \(row.host)")
                     }
                     HStack(spacing: 12) {
                         Text(gatewayLatencyText(kind, row))
                             .font(.system(.caption2, design: .monospaced))
-                            .foregroundStyle(gatewayLatencyColor(row))
+                            .foregroundColor(gatewayLatencyColor(row))
                         Button("测延迟") {
                             Task { await controller.measureGateway(host: row.host, port: Int(row.port) ?? 443, kind: kind) }
                         }
@@ -1016,28 +1009,28 @@ struct ContentView: View {
                 HStack(spacing: 6) {
                     Text("A")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(Color(UIColor.secondaryLabel))
                         .frame(width: 14)
                     TextField("A 后缀", text: $draftSuffixA)
                         .font(.system(.caption2, design: .monospaced))
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
+                        .disableAutocorrection(true)
+                        .autocapitalization(.never)
                 }
                 HStack(spacing: 6) {
                     Text("B")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(Color(UIColor.secondaryLabel))
                         .frame(width: 14)
                     TextField("B 后缀", text: $draftSuffixB)
                         .font(.system(.caption2, design: .monospaced))
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
+                        .disableAutocorrection(true)
+                        .autocapitalization(.never)
                 }
                 Button("保存反诈后缀") { commitSuffixes() }
                     .font(.caption)
                 Text("后缀就是 CONNECT 里 `@` 后面那段白名单域名。A 默认 dm.wo.com.cn，B 默认 dm.wo.com.cn:18080（B 是带端口的变体）。改完点保存，会一起写进反诈配置的 https 模板，「当前使用的配置」里能看到。")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundColor(Color(UIColor.secondaryLabel))
             }
             HStack(spacing: 12) {
                 Button("添加网关") {
@@ -1060,11 +1053,11 @@ struct ContentView: View {
             if let gatewaySaveNote {
                 Text(gatewaySaveNote)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundColor(Color(UIColor.secondaryLabel))
             }
             Text("\(shortName(kind))这套出口按顺序尝试，连不上自动换下一个，走完一圈才回退直连。改完点「保存网关列表」，重连隧道后生效。")
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundColor(Color(UIColor.secondaryLabel))
             }
         }
     }

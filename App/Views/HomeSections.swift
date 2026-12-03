@@ -37,13 +37,12 @@ struct SchemeCard: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("IP")
                         .font(.system(size: 10.5))
-                        .foregroundStyle(palette.onSchemeSub)
+                        .foregroundColor(palette.onSchemeSub)
                     Text(ipText)
                         .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(palette.accent)
+                        .foregroundColor(palette.accent)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
-                        .textSelection(.enabled)
                 }
                 .padding(.horizontal, 12)
 
@@ -52,14 +51,14 @@ struct SchemeCard: View {
                 HStack(spacing: 8) {
                     Text(isActive ? "运行中" : "待机")
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(isActive ? palette.accent : palette.onSchemeSub)
+                        .foregroundColor(isActive ? palette.accent : palette.onSchemeSub)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(Capsule().fill(isActive ? palette.accentSoft : palette.onSchemeSub.opacity(0.12)))
                     Button(action: onToggleAppearance) {
                         Image(systemName: appearanceIcon)
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(palette.onSchemeSub)
+                            .foregroundColor(palette.onSchemeSub)
                             .frame(width: 26, height: 26)
                             .background(Circle().fill(palette.onSchemeSub.opacity(0.14)))
                     }
@@ -95,18 +94,18 @@ struct SchemeCard: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.system(size: 10.5))
-                .foregroundStyle(palette.onSchemeSub)
+                .foregroundColor(palette.onSchemeSub)
             // 固定行高：有没有「超发 N 次」都不改变卡片高度，三栏也一直对齐。
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(value)
                     .font(.system(size: 18, weight: .bold, design: .rounded))
-                    .foregroundStyle(color)
+                    .foregroundColor(color)
                     .lineLimit(1)
                     .minimumScaleFactor(0.62)
                 if !footnote.isEmpty {
                     Text(footnote)
                         .font(.system(size: 9, weight: .medium))
-                        .foregroundStyle(palette.warn)
+                        .foregroundColor(palette.warn)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
@@ -184,24 +183,24 @@ struct HomeRow: View {
             HStack(spacing: 11) {
                 Image(systemName: icon)
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(palette.accent)
+                    .foregroundColor(palette.accent)
                     .frame(width: HomeRowMetrics.icon, height: HomeRowMetrics.icon)
                     .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(palette.accentSoft))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(palette.text)
+                        .foregroundColor(palette.text)
                     if let subtitle {
                         Text(subtitle)
                             .font(.system(size: 11.5))
-                            .foregroundStyle(palette.subText)
+                            .foregroundColor(palette.subText)
                             .lineLimit(2)
                     }
                 }
                 Spacer(minLength: 6)
                 Image(systemName: symbol)
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(palette.subText.opacity(0.6))
+                    .foregroundColor(palette.subText.opacity(0.6))
             }
             .padding(.horizontal, HomeRowMetrics.horizontal)
             .padding(.vertical, HomeRowMetrics.vertical)
@@ -236,7 +235,7 @@ struct CardContainer<Content: View>: View {
             if let title {
                 Text(title)
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(palette.subText)
+                    .foregroundColor(palette.subText)
                     .textCase(.uppercase)
                     .padding(.leading, 4)
             }
@@ -270,17 +269,17 @@ struct EntryRow: View {
             HStack(spacing: 10) {
                 Image(systemName: icon)
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(palette.accent)
+                    .foregroundColor(palette.accent)
                     .frame(width: 26, height: 26)
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.accentSoft))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.callout)
-                        .foregroundStyle(palette.text)
+                        .foregroundColor(palette.text)
                     if let subtitle {
                         Text(subtitle)
                             .font(.caption2)
-                            .foregroundStyle(palette.subText)
+                            .foregroundColor(palette.subText)
                             .lineLimit(2)
                     }
                 }
@@ -288,13 +287,13 @@ struct EntryRow: View {
                 if let value {
                     Text(value)
                         .font(.caption)
-                        .foregroundStyle(palette.subText)
+                        .foregroundColor(palette.subText)
                         .lineLimit(1)
                 }
                 if showsArrow {
                     Image(systemName: "chevron.right")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(palette.subText.opacity(0.6))
+                        .foregroundColor(palette.subText.opacity(0.6))
                 }
             }
             .contentShape(Rectangle())

@@ -33,7 +33,7 @@ struct ConfigEditorView: View {
     let initialText: String
     let onSave: (String) -> String?
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.presentationMode) private var presentationMode
     @State private var text: String = ""
     @State private var errorText: String?
 
@@ -43,12 +43,12 @@ struct ConfigEditorView: View {
                 if let errorText {
                     Text(errorText)
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundColor(.red)
                 }
                 TextEditor(text: $text)
                     .font(.system(.footnote, design: .monospaced))
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+                    .disableAutocorrection(true)
+                    .autocapitalization(.never)
                     .overlay(
                         RoundedRectangle(cornerRadius: 8)
                             .stroke(Color.secondary.opacity(0.3))
@@ -59,14 +59,14 @@ struct ConfigEditorView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button("取消") { presentationMode.wrappedValue.dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
                         if let message = onSave(text) {
                             errorText = message
                         } else {
-                            dismiss()
+                            presentationMode.wrappedValue.dismiss()
                         }
                     }
                 }
@@ -81,7 +81,7 @@ struct ConfigEditorView: View {
 struct PresetConfigView: View {
     let profile: ProxyProfile
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.presentationMode) private var presentationMode
     @State private var exportFile: ExportFile?
 
     private var text: String { ConfigStore.rawJSON(for: profile) }
@@ -109,11 +109,10 @@ struct PresetConfigView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(summary)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(Color(UIColor.secondaryLabel))
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(text)
                         .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding()
@@ -121,7 +120,7 @@ struct PresetConfigView: View {
             .navigationTitle("当前使用的配置")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
+                    Button("关闭") { presentationMode.wrappedValue.dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("导出") {
@@ -146,7 +145,7 @@ struct PresetConfigView: View {
 struct LiveLogView: View {
 
     let load: @MainActor () async -> [String]
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.presentationMode) private var presentationMode
     @State private var text = ""
 
     var body: some View {
@@ -154,22 +153,20 @@ struct LiveLogView: View {
             ScrollView {
                 Text(text.isEmpty ? "日志还是空的（隧道还没产生流量，或扩展还没回话）。" : text)
                     .font(.caption.monospaced())
-                    .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding()
             }
             .navigationTitle("当前日志")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .navigationBarLeading) {
                     Button("刷新") { Task { await refresh() } }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("完成") { presentationMode.wrappedValue.dismiss() }
                 }
             }
-            .refreshable { await refresh() }
-            .task { await refresh() }
+            .onAppear { Task { await refresh() } }
         }
     }
 
@@ -187,7 +184,7 @@ struct BillingAlertLogView: View {
         let text: String
     }
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.presentationMode) private var presentationMode
     @State private var files: [LogFile] = []
 
     var body: some View {
@@ -195,14 +192,13 @@ struct BillingAlertLogView: View {
             List {
                 if files.isEmpty {
                     Text("还没有计费异常日志")
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(Color(UIColor.secondaryLabel))
                 }
                 ForEach(files) { file in
                     NavigationLink(file.id) {
                         ScrollView {
                             Text(file.text)
                                 .font(.caption.monospaced())
-                                .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding()
                         }
@@ -214,11 +210,10 @@ struct BillingAlertLogView: View {
             .navigationTitle("计费异常日志")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("完成") { presentationMode.wrappedValue.dismiss() }
                 }
             }
-            .refreshable { load() }
             .onAppear { load() }
         }
     }

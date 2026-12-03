@@ -3,7 +3,7 @@ import SwiftUI
 /// v90：域名直连名单编辑器（三份名单按方案切换）。
 
 struct DirectAllowlistView: View {
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.presentationMode) private var presentationMode
     @State private var kind: ProxyProfileKind = ProfileStore.load().kind
     @State private var rows: [String] = DirectAllowlist.rawDomains(for: ProfileStore.load().kind)
     @State private var input = ""
@@ -21,7 +21,7 @@ struct DirectAllowlistView: View {
                     .pickerStyle(.segmented)
                     Text("三份名单互不影响：隧道启动时只按当前方案那一份判断直连，日志采集也只写进当前方案那一份。")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(Color(UIColor.secondaryLabel))
                 } header: {
                     Text("按方案分开")
                 }
@@ -30,7 +30,7 @@ struct DirectAllowlistView: View {
                     if rows.isEmpty {
                         Text("名单是空的：所有域名都会先试网关")
                             .font(.callout)
-                            .foregroundStyle(.secondary)
+                            .foregroundColor(Color(UIColor.secondaryLabel))
                     }
                     ForEach(rows, id: \.self) { domain in
                         HStack {
@@ -38,7 +38,7 @@ struct DirectAllowlistView: View {
                             Spacer()
                             Text("后缀匹配")
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .foregroundColor(Color(UIColor.secondaryLabel))
                         }
                     }
                     .onDelete { indexSet in
@@ -54,16 +54,15 @@ struct DirectAllowlistView: View {
                 Section {
                     HStack {
                         TextField("example.com", text: $input)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .onSubmit { add() }
+                            .autocapitalization(.never)
+                            .disableAutocorrection(true)
                         Button("添加") { add() }
                             .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                     if let hint {
                         Text(hint)
                             .font(.caption2)
-                            .foregroundStyle(.red)
+                            .foregroundColor(.red)
                     }
                 } footer: {
                     Text("保存后 2 秒内生效，扩展侧自动刷新，不用重连隧道。左滑可删除。")
@@ -87,7 +86,7 @@ struct DirectAllowlistView: View {
             .navigationTitle("域名直连名单")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .navigationBarLeading) {
                     Button("恢复默认") {
                         DirectAllowlist.reset(for: kind)
                         rows = DirectAllowlist.rawDomains(for: kind)
@@ -97,8 +96,8 @@ struct DirectAllowlistView: View {
                             : "已恢复默认：" + defaults.joined(separator: "、")
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("完成") { presentationMode.wrappedValue.dismiss() }
                 }
             }
         }
