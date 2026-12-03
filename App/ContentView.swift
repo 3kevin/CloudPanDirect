@@ -118,6 +118,16 @@ struct ContentView: View {
                 }
 
                 usageSection
+
+                Section {
+                    HStack {
+                        Spacer()
+                        Text("引擎 v98 · UI v68 基底 · iOS15 兼容")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                    }
+                }
             }
             .navigationTitle("联通直连")
             .navigationBarTitleDisplayMode(.inline)
