@@ -30,9 +30,14 @@ concurrency:
 
 jobs:
   build:
-    name: Archive and export IPA
+    name: IPA (iOS ${{ matrix.minos }}+)
     runs-on: macos-15
     timeout-minutes: 45
+    # v104：一次推两个包 —— iOS14 需内嵌 Swift 并发运行时（+2.5MB），iOS15+ 系统自带（1.1MB）。
+    strategy:
+      fail-fast: false
+      matrix:
+        minos: ["14.0", "15.0"]
 
     env:
       PROJECT: CloudPanDirect.xcodeproj
@@ -44,6 +49,7 @@ jobs:
       APP_BUNDLE_ID: app.sapodilla5177.pomegranate3482
       EXT_BUNDLE_ID: app.sapodilla5177.pomegranate3482.tunnel
       APP_GROUP: group.97e2c3b828256b4e.1
+      IOS_MIN: ${{ matrix.minos }}
 
     steps:
       - name: Checkout
@@ -285,6 +291,7 @@ jobs:
           args+=(
             MARKETING_VERSION="${MARKETING_VERSION:-102.0}"
             CURRENT_PROJECT_VERSION="${CURRENT_PROJECT_VERSION:-${GITHUB_RUN_NUMBER:-1}}"
+            IPHONEOS_DEPLOYMENT_TARGET="${IOS_MIN:-14.0}"
           )
           xcodebuild "${args[@]}"
 
@@ -324,7 +331,7 @@ jobs:
           rm -rf "$BUILD_DIR/ipa"
           mkdir -p "$BUILD_DIR/ipa/Payload" "$BUILD_DIR/export"
           cp -R "$APP_PATH" "$BUILD_DIR/ipa/Payload/"
-          (cd "$BUILD_DIR/ipa" && /usr/bin/zip -qry "../export/CloudPanDirect-unsigned.ipa" Payload)
+          (cd "$BUILD_DIR/ipa" && /usr/bin/zip -qry "../export/CloudPanDirect-ios${IOS_MIN}-unsigned.ipa" Payload)
           ls -lh "$BUILD_DIR/export"
 
       - name: Package adhoc IPA
@@ -354,7 +361,7 @@ jobs:
           codesign -dv --verbose=2 "$APP" 2>&1 | sed -n '1,8p'
           echo "--- 扩展 entitlements ---"
           codesign -d --entitlements :- "$APP"/PlugIns/*.appex 2>/dev/null | plutil -p - || true
-          (cd "$BUILD_DIR/adhoc" && /usr/bin/zip -qry "../export/CloudPanDirect-adhoc.ipa" Payload)
+          (cd "$BUILD_DIR/adhoc" && /usr/bin/zip -qry "../export/CloudPanDirect-ios${IOS_MIN}-adhoc.ipa" Payload)
           ls -lh "$BUILD_DIR/export"
 
       - name: Verify IPA
@@ -429,7 +436,7 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: CloudPanDirect-ipa
+          name: CloudPanDirect-ipa-ios${{ matrix.minos }}
           path: build/export/*.ipa
           retention-days: 14
           if-no-files-found: error
@@ -438,7 +445,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: CloudPanDirect-archive-debug
+          name: CloudPanDirect-archive-debug-ios${{ matrix.minos }}
           path: build/CloudPanDirect.xcarchive
           retention-days: 3
           if-no-files-found: ignore
