@@ -63,6 +63,8 @@ public final class LocalProxyServer {
     private var sessions: [UUID: ProxySession] = [:]
     /// 已接受的客户端连接数，用于诊断展示。
     private(set) var connectionCount = 0
+    /// v98：跨线程安全读取快照
+    public func connectionCountSnapshot() -> Int { queue.sync { connectionCount } }
     /// PacketTunnelProvider 注入的全量诊断数据源（/__stats 端点合并使用）
     public static var globalStatsProvider: (() -> [String: Any])?
     /// 已成功绑定的监听地址。
@@ -215,8 +217,12 @@ public final class LocalProxyServer {
                 self?.queue.async { self?.gatewayFailureCount += 1 }
             }
         )
-        connectionCount += 1
-        queue.async { self.sessions[session.id] = session }
+        // v98 [MAJOR] 修复：自增移入串行队列，避免跨线程读写竞争
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.sessions[session.id] = session
+            self.connectionCount += 1
+        }
         session.start()
     }
 }
