@@ -7,6 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A9B0C1D2E3F4A5B6C7D8E101 /* AppTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9B0C1D2E3F4A5B6C7D8E001 /* AppTheme.swift */; };
+		A9B0C1D2E3F4A5B6C7D8E102 /* HomeSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9B0C1D2E3F4A5B6C7D8E002 /* HomeSections.swift */; };
+		A9B0C1D2E3F4A5B6C7D8E103 /* Panes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9B0C1D2E3F4A5B6C7D8E003 /* Panes.swift */; };
+		A9B0C1D2E3F4A5B6C7D8E104 /* SharedComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9B0C1D2E3F4A5B6C7D8E004 /* SharedComponents.swift */; };
+		A9B0C1D2E3F4A5B6C7D8E105 /* DirectAllowlistPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9B0C1D2E3F4A5B6C7D8E005 /* DirectAllowlistPane.swift */; };
 		C03752514565BAE405F220A7 /* CloudPanDirectApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3BE584026060D16FF3CB43D /* CloudPanDirectApp.swift */; };
 		B51B7D7F0DCE7E0DC48494A0 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F49933B2A32D31EFCFB077CA /* ContentView.swift */; };
 		8182F760007E68954410BB93 /* TunnelController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19D611E0A5E9E6E2D44DFE38 /* TunnelController.swift */; };
@@ -28,6 +33,8 @@
 		ECE8992D534A97D6A8E448A9 /* Network.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D21B679CB0918C4976090BD5 /* Network.framework */; };
 		9164F1F74DDAC411DAC3F809 /* NetworkExtension.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 20AA79D3D2AC43DAA95B5830 /* NetworkExtension.framework */; };
 		1929D3335287FE9D01356095 /* CloudPanDirectTunnel.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 091100710234317184990ECC /* CloudPanDirectTunnel.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, CodeSignOnCopy, ); }; };
+		A7B8C9D0E1F20304050607A2 /* DirectAllowlist.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7B8C9D0E1F20304050607A1 /* DirectAllowlist.swift */; };
+		A7B8C9D0E1F20304050607A3 /* DirectAllowlist.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7B8C9D0E1F20304050607A1 /* DirectAllowlist.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -55,10 +62,16 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A9B0C1D2E3F4A5B6C7D8E001 /* AppTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppTheme.swift"; sourceTree = "<group>"; };
+		A9B0C1D2E3F4A5B6C7D8E002 /* HomeSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/HomeSections.swift"; sourceTree = "<group>"; };
+		A9B0C1D2E3F4A5B6C7D8E003 /* Panes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/Panes.swift"; sourceTree = "<group>"; };
+		A9B0C1D2E3F4A5B6C7D8E004 /* SharedComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/SharedComponents.swift"; sourceTree = "<group>"; };
+		A9B0C1D2E3F4A5B6C7D8E005 /* DirectAllowlistPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/DirectAllowlistPane.swift"; sourceTree = "<group>"; };
 		C27BDEFC932864E13AA474D4 /* ProxyConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProxyConfig.swift; sourceTree = "<group>"; };
 		0CA0DAD2CD8E8CCF3E6A6AFF /* ConfigStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigStore.swift; sourceTree = "<group>"; };
 		93649DC6EFB4182F8938B9E7 /* TemplateExpander.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TemplateExpander.swift; sourceTree = "<group>"; };
 		D0F9C810CDE3946578F172F1 /* RuleEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuleEngine.swift; sourceTree = "<group>"; };
+		A7B8C9D0E1F20304050607A1 /* DirectAllowlist.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectAllowlist.swift; sourceTree = "<group>"; };
 		BC0B33A694FDDD15F480F46C /* HTTPMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTTPMessage.swift; sourceTree = "<group>"; };
 		106BD4C4FE0D1ECAA8A79C90 /* LocalProxyServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalProxyServer.swift; sourceTree = "<group>"; };
 		B3BE584026060D16FF3CB43D /* CloudPanDirectApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudPanDirectApp.swift; sourceTree = "<group>"; };
@@ -121,6 +134,7 @@
 				0CA0DAD2CD8E8CCF3E6A6AFF /* ConfigStore.swift */,
 				93649DC6EFB4182F8938B9E7 /* TemplateExpander.swift */,
 				D0F9C810CDE3946578F172F1 /* RuleEngine.swift */,
+				A7B8C9D0E1F20304050607A1 /* DirectAllowlist.swift */,
 				BC0B33A694FDDD15F480F46C /* HTTPMessage.swift */,
 				106BD4C4FE0D1ECAA8A79C90 /* LocalProxyServer.swift */,
 			);
@@ -133,6 +147,11 @@
 				B3BE584026060D16FF3CB43D /* CloudPanDirectApp.swift */,
 				F49933B2A32D31EFCFB077CA /* ContentView.swift */,
 				19D611E0A5E9E6E2D44DFE38 /* TunnelController.swift */,
+				A9B0C1D2E3F4A5B6C7D8E001 /* AppTheme.swift */,
+				A9B0C1D2E3F4A5B6C7D8E002 /* HomeSections.swift */,
+				A9B0C1D2E3F4A5B6C7D8E003 /* Panes.swift */,
+				A9B0C1D2E3F4A5B6C7D8E004 /* SharedComponents.swift */,
+				A9B0C1D2E3F4A5B6C7D8E005 /* DirectAllowlistPane.swift */,
 				36291340F8E26B93BEB58318 /* Info.plist */,
 				97CD9990F2D1A44314E61DA8 /* CloudPanDirect.entitlements */,
 			);
@@ -286,11 +305,17 @@
 			files = (
 				C03752514565BAE405F220A7 /* CloudPanDirectApp.swift in Sources */,
 				B51B7D7F0DCE7E0DC48494A0 /* ContentView.swift in Sources */,
+				A9B0C1D2E3F4A5B6C7D8E101 /* AppTheme.swift in Sources */,
+				A9B0C1D2E3F4A5B6C7D8E102 /* HomeSections.swift in Sources */,
+				A9B0C1D2E3F4A5B6C7D8E103 /* Panes.swift in Sources */,
+				A9B0C1D2E3F4A5B6C7D8E104 /* SharedComponents.swift in Sources */,
+				A9B0C1D2E3F4A5B6C7D8E105 /* DirectAllowlistPane.swift in Sources */,
 				8182F760007E68954410BB93 /* TunnelController.swift in Sources */,
 				583E336A33980A7C68DB5A62 /* ProxyConfig.swift in Sources */,
 				3572F04B0827379B28F45B81 /* ConfigStore.swift in Sources */,
 				9AFC093AB22BD85184DBCB6A /* TemplateExpander.swift in Sources */,
 				1C33D676291D42EBFCA91101 /* RuleEngine.swift in Sources */,
+				A7B8C9D0E1F20304050607A2 /* DirectAllowlist.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -303,6 +328,7 @@
 				6DBDC7A09355C83576007F08 /* ConfigStore.swift in Sources */,
 				024A80A0DDD6CC5293B3852E /* TemplateExpander.swift in Sources */,
 				178FB07E0E4AE9A5D7E01D0C /* RuleEngine.swift in Sources */,
+				A7B8C9D0E1F20304050607A3 /* DirectAllowlist.swift in Sources */,
 				0B1BC76F20CD46FC1F48820E /* HTTPMessage.swift in Sources */,
 				3815E835E6BF94118ACF6A4B /* LocalProxyServer.swift in Sources */,
 			);
@@ -332,7 +358,7 @@
 				GCC_C_LANGUAGE_STANDARD = gnu11;
 				GCC_OPTIMIZATION_LEVEL = 0;
 				GCC_PREPROCESSOR_DEFINITIONS = "DEBUG=1";
-				IPHONEOS_DEPLOYMENT_TARGET = 14.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
@@ -354,7 +380,7 @@
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
-				IPHONEOS_DEPLOYMENT_TARGET = 14.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;

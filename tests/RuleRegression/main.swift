@@ -95,19 +95,21 @@ check("scope 未知值回 nil", "\(ProxyScope.decode("weird") == nil)", "true")
 
 // 9. 免流网关（云盘直连，取自 Mihomo X v1.9.82）
 let gw = GatewayPolicy.cloudPanDirect
-check("网关数量", "\(gw.servers.count)", "5")
-check("网关首选", gw.servers[0].host, "110.242.70.68")
-check("网关最后一个", gw.servers[4].host, "39.156.69.198")
+// v87：期望值对齐 v42 之后的策略——云盘官方 220.181.7.1 提到首位，出口共 6 个。
+// 这三条在接入 CI 前一直按 v41 的 5 个出口写，属测试过时，不是实现回归。
+check("网关数量", "\(gw.servers.count)", "6")
+check("网关首选", gw.servers[0].host, "220.181.7.1")
+check("网关最后一个", gw.servers[5].host, "39.156.69.198")
 check("网关伪装主机", gw.pathHost, "hydownload.pan.wo.cn")
 
 let gwDecision = RuleEngine.decide(host: "hydownload.pan.wo.cn", port: 443, isConnect: true, config: config, gateway: gw)
 check("命中网关 → mode", gwDecision.mode.rawValue, "gateway")
 check("命中网关 → upstream 仍是原域名", "\(gwDecision.upstreamHost):\(gwDecision.upstreamPort)", "hydownload.pan.wo.cn:443")
 checkData("网关握手报文（del_host = true 时不写 Host）",
-          GatewayHandshake.connectRequest(pathHost: gw.pathHost, port: 443, delHost: gw.delHost),
+          GatewayHandshake.connectRequest(host: gw.pathHost, port: 443, delHost: gw.delHost),
           "CONNECT hydownload.pan.wo.cn:443 HTTP/1.1\r\n\r\n")
 checkData("网关握手报文（del_host = false 时带 Host）",
-          GatewayHandshake.connectRequest(pathHost: gw.pathHost, port: 443, delHost: false),
+          GatewayHandshake.connectRequest(host: gw.pathHost, port: 443, delHost: false),
           "CONNECT hydownload.pan.wo.cn:443 HTTP/1.1\r\nHost: hydownload.pan.wo.cn:443\r\n\r\n")
 check("200 状态解析", "\(GatewayHandshake.statusCode(in: Data("HTTP/1.1 200 Connection Established\r\n\r\n".utf8)) ?? -1)", "200")
 check("403 状态解析", "\(GatewayHandshake.statusCode(in: Data("HTTP/1.1 403 Forbidden\r\n\r\n".utf8)) ?? -1)", "403")
@@ -117,6 +119,39 @@ let gwOff = RuleEngine.decide(host: "hydownload.pan.wo.cn", port: 443, isConnect
 check("关掉网关 → 退回改头直连", gwOff.mode.rawValue, "rewrite")
 let gwUnmatched = RuleEngine.decide(host: "www.baidu.com", port: 443, isConnect: true, config: config, gateway: gw)
 check("未命中域名 → 仍直连，不走网关", gwUnmatched.mode.rawValue, "passthrough")
+
+// 10. v88：百度直连 —— 免流身份走固定请求头（Host 153.3.236.22:443 + X-T5-Auth），不是 `@` 后缀
+let baidu = GatewayPolicy.baiduDirect
+check("百度出口数量", "\(baidu.servers.count)", "17")
+check("百度首选出口", baidu.servers[0].host, "180.101.50.208")
+check("百度末位出口", baidu.servers[16].host, "39.156.69.198")
+check("百度没有 @后缀", baidu.activeSuffix, "")
+check("百度固定请求头", (baidu.identityHeaders ?? []).joined(separator: "|"),
+      "Host: 153.3.236.22:443|X-T5-Auth: 683556433")
+checkData("百度握手报文（CONNECT 不带后缀，带固定头）",
+          GatewayHandshake.connectRequest(host: "www.baidu.com", port: 443, suffix: baidu.pathHost,
+                                          delHost: baidu.delHost, identityHeaders: baidu.identityHeaders),
+          "CONNECT www.baidu.com:443 HTTP/1.1\r\nHost: 153.3.236.22:443\r\nX-T5-Auth: 683556433\r\n\r\n")
+
+let baiduConfig = ProxyConfig.baidu()
+check("百度配置通过自检", "\(baiduConfig.validationIssues())", "[]")
+check("百度点名 www.baidu.com", "\(baiduConfig.matches(host: "www.baidu.com"))", "true")
+check("百度点名子域 x.bcebos.com", "\(baiduConfig.matches(host: "x.bcebos.com"))", "true")
+check("百度不改写无关域名", "\(baiduConfig.matches(host: "api.example.com"))", "false")
+check("百度模板里没有 @后缀", "\(ProxyConfig.whitelistHost(inTemplate: baiduConfig.core.https.first) ?? "nil")", "nil")
+let baiduHit = RuleEngine.decide(host: "www.baidu.com", port: 443, isConnect: true,
+                                 config: baiduConfig, gateway: baidu)
+check("百度命中 → 走网关", baiduHit.mode.rawValue, "gateway")
+
+// 11. v88：直连名单按方案分三份，键与默认值互不串
+check("三份名单键", [DirectAllowlist.storageKey(for: .pan),
+                     DirectAllowlist.storageKey(for: .fraud),
+                     DirectAllowlist.storageKey(for: .baidu)].joined(separator: "|"),
+      "direct.allowlist|direct.allowlist.fraud|direct.allowlist.baidu")
+check("云盘预置名单", DirectAllowlist.builtInDefaults(for: .pan).joined(separator: ","), "bcebos.com,baidubce.com")
+check("反诈名单默认空", "\(DirectAllowlist.builtInDefaults(for: .fraud).isEmpty)", "true")
+check("百度名单默认空", "\(DirectAllowlist.builtInDefaults(for: .baidu).isEmpty)", "true")
+check("名单后缀匹配", "\(DirectAllowlist.matches("x.bcebos.com", in: ["bcebos.com"]))", "true")
 
 print("\n\(cases - failures)/\(cases) passed")
 exit(failures == 0 ? 0 : 1)

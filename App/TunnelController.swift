@@ -1,5 +1,6 @@
 import CFNetwork
 import Foundation
+import UserNotifications
 import Network
 import NetworkExtension
 import UIKit
@@ -10,29 +11,25 @@ final class TunnelController: ObservableObject {
 
     @Published private(set) var status: NEVPNStatus = .invalid
     @Published private(set) var config: ProxyConfig
+    /// v99：界面当前方案的权威副本。App Group 写不进去时 `ProfileStore.load()` 会退回云盘默认值，
+    /// 全 App 再拿它判断「现在用哪套方案」就会把反诈/百度也当成云盘 —— 这里不再依赖落盘结果。
+    private(set) var activeProfile: ProxyProfile
     @Published private(set) var isBusy = false
     @Published var errorMessage: String?
     @Published private(set) var diagnostics: TunnelDiagnostics?
+    /// v85：读诊断失败的真实原因（界面直接显示，不再永远停在「正在读隧道计数」）。
+    @Published private(set) var diagnosticsNote: String?
     @Published private(set) var scope: ProxyScope = ProxyScopePreference.current
     @Published private(set) var gatewayEnabled: Bool = GatewayPreference.enabled
     @Published private(set) var proxyAddressMode: ProxyAddressMode = ProxyAddressModePreference.current
     /// 是否接管默认路由。关掉后腾讯视频离线下载、游戏、语音都恢复正常，但系统代理不生效。
     @Published private(set) var takeOverRoute: Bool = RoutePreference.current
-    @Published private(set) var lanShare: Bool = LanSharePreference.current
     @Published private(set) var selfTestText: String?
     /// 系统代理设置（App 侧读 CFNetwork）：显示成 `198.18.0.1:7078` 说明系统收下了，显示「未设置」就是没生效。
     @Published private(set) var systemProxyText: String?
     /// 本次流量的实时字节（来自扩展的 `traffic` 指令，每秒刷新，不依赖「刷新诊断」）。
     @Published private(set) var liveGatewayBytes = 0
     @Published private(set) var liveDirectBytes = 0
-    /// 「合计 X · 免流占比 Y%」，按实时字节算（不再依赖「刷新诊断」）。
-    var trafficSummaryText: String {
-        let total = liveGatewayBytes + liveDirectBytes
-        guard total > 0 else { return "合计 0 B · 免流占比 0%" }
-        let ratio = Int((Double(liveGatewayBytes) / Double(total) * 100).rounded())
-        return "合计 \(TrafficFormat.bytes(total)) · 免流占比 \(ratio)%"
-    }
-
     /// 出口 IP（打开页面自动查一次，清缓存后再查）。
     @Published private(set) var currentIP: String?
     @Published private(set) var currentIPNote: String?
@@ -40,23 +37,25 @@ final class TunnelController: ObservableObject {
     @Published private(set) var gatewayLatency: [String: Int] = [:]
     /// 手动指定的优先网关 host：点「用这个」后写进 App Group，重连隧道生效。
     @Published private(set) var preferredGatewayHost: String? = (ConfigStore.loadGateway() ?? .cloudPanDirect).preferredHost
-    /// 实时流量曲线：最近 60 个采样点，每点 1 秒。
-    @Published private(set) var trafficSeries: [TrafficSample] = []
-    /// 统计通道诊断：非 nil 表示取数失败，UI 会直接显示原因。
-    @Published private(set) var trafficChannelNote: String? = nil
-    @Published private(set) var gatewayRateNow: Double = 0
-    @Published private(set) var directRateNow: Double = 0
-    static let trafficCapacity = 60
-
     private var trafficTimer: Timer?
-    private var trafficBaseline: (at: Date, gateway: Int, direct: Int)?
     private var trafficPolling = false
 
     private var manager: NETunnelProviderManager?
     private var statusObserver: NSObjectProtocol?
+    /// v95：本次要用的出口（测完延迟挑最低那条），随 providerConfiguration 下发，不依赖落盘。
+    /// v96：按方案分开存，切方案时只清自己那份，不会把 A 的出口带到 B。
+    private var pendingGatewayHosts: [ProxyProfileKind: String] = [:]
+    /// v95：App Group 写不进去时的内存兜底，本次运行照常生效。
+    private var memoryGateway: [ProxyProfileKind: GatewayPolicy] = [:]
+    /// v95：每条网关最近一次探测的 HTTP 状态码（403 这类），网关列表里显示标记。
+    @Published private(set) var gatewayStatus: [String: Int] = [:]
+    /// v92：同一时刻只跑一个「读配置 / 建配置」任务。原来 init 的 refresh 和用户点「开始」
+    /// 可能并发进 loadOrCreateManager，两边都判「没有」，于是各建一条 —— 系统设置里就出现两个 VPN 配置。
+    private var managerTask: Task<NETunnelProviderManager, Error>?
 
     init() {
-        config = ConfigStore.load()
+        activeProfile = ProfileStore.load()
+        config = ConfigStore.load(profile: activeProfile)
         gatewayEnabled = GatewayPreference.enabled
         proxyAddressMode = ProxyAddressModePreference.current
         statusObserver = NotificationCenter.default.addObserver(
@@ -69,80 +68,6 @@ final class TunnelController: ObservableObject {
             }
         }
         Task { await refresh() }
-    }
-
-
-    /// 通过扩展本地代理的 /__stats 端点取统计（HTTP，普通 socket，不依赖 NE IPC）。
-    private func fetchStatsOverHTTP() async -> Bool {
-        for host in [TunnelConstants.listenHost, TunnelConstants.tunnelAddress] {
-            guard let url = URL(string: "http://\(host):\(TunnelConstants.listenPort)/__stats") else { continue }
-            let req = NSMutableURLRequest(url: url)
-            req.timeoutInterval = 3
-            req.cachePolicy = .reloadIgnoringLocalCacheData
-            let data: Data? = await withCheckedContinuation { cont in
-                URLSession.shared.dataTask(with: req as URLRequest) { d, _, _ in
-                    cont.resume(returning: d)
-                }.resume()
-            }
-            guard let data,
-                  let payload = try? JSONDecoder().decode(TrafficPayload.self, from: data) else { continue }
-            applyTrafficPayload(payload)
-            trafficChannelNote = nil
-            return true
-        }
-        return false
-    }
-
-    private func applyTrafficPayload(_ payload: TrafficPayload) {
-        let now = Date()
-        var gatewayRate = 0.0
-        var directRate = 0.0
-        if let base = trafficBaseline {
-            let dt = max(0.25, now.timeIntervalSince(base.at))
-            gatewayRate = max(0, Double(payload.gateway - base.gateway) / dt)
-            directRate = max(0, Double(payload.direct - base.direct) / dt)
-        }
-        liveGatewayBytes = payload.gateway
-        liveDirectBytes = payload.direct
-        trafficBaseline = (now, payload.gateway, payload.direct)
-        gatewayRateNow = gatewayRate
-        directRateNow = directRate
-        trafficSeries.append(TrafficSample(at: now, gatewayRate: gatewayRate, directRate: directRate))
-        if trafficSeries.count > Self.trafficCapacity {
-            trafficSeries.removeFirst(trafficSeries.count - Self.trafficCapacity)
-        }
-    }
-
-
-    /// 诊断的 HTTP 回退：直接取扩展本地代理 /__stats 的全量 JSON（与 diag 数据同构）。
-    private func fetchDiagnosticsOverHTTP() async -> Bool {
-        for host in [TunnelConstants.listenHost, TunnelConstants.tunnelAddress] {
-            guard let url = URL(string: "http://\(host):\(TunnelConstants.listenPort)/__stats") else { continue }
-            let req = NSMutableURLRequest(url: url)
-            req.timeoutInterval = 3
-            req.cachePolicy = .reloadIgnoringLocalCacheData
-            let data: Data? = await withCheckedContinuation { cont in
-                URLSession.shared.dataTask(with: req as URLRequest) { d, _, _ in
-                    cont.resume(returning: d)
-                }.resume()
-            }
-            guard let data,
-                  let decoded = try? JSONDecoder().decode(TunnelDiagnostics.self, from: data) else { continue }
-            diagnostics = decoded
-            return true
-        }
-        return false
-    }
-
-    /// 存活探测：走 diag 指令（与 traffic 不同的代码路径），判断扩展进程是否活着。
-    private func probeAlive(_ session: NETunnelProviderSession) async -> Data? {
-        await withCheckedContinuation { cont in
-            do {
-                try session.sendProviderMessage(Data("diag".utf8)) { cont.resume(returning: $0) }
-            } catch {
-                cont.resume(returning: nil)
-            }
-        }
     }
 
     var isActive: Bool {
@@ -182,6 +107,11 @@ final class TunnelController: ObservableObject {
         do {
             let manager = try await loadOrCreateManager()
             manager.isEnabled = true
+            // v80：每次连接前刷新下发内容，配置改过、方案切过都能即时带进扩展。
+            if let proto = manager.protocolConfiguration as? NETunnelProviderProtocol {
+                proto.providerConfiguration = providerConfiguration(scope: scope)
+                manager.protocolConfiguration = proto
+            }
             try await manager.saveToPreferences()
             try await manager.loadFromPreferences()
             self.manager = manager
@@ -205,16 +135,26 @@ final class TunnelController: ObservableObject {
 
     /// 保存配置文本；成功后同步刷新界面上的规则摘要。
     @discardableResult
-    func saveConfigText(_ text: String, for profile: ProxyProfile = ProfileStore.load()) -> Result<ProxyConfig, ConfigError> {
-        let result = ConfigStore.saveRawJSON(text, for: profile)
-        if case .success(let updated) = result, ProfileStore.load().kind == profile.kind {
+    func saveConfigText(_ text: String, for profile: ProxyProfile? = nil) -> Result<ProxyConfig, ConfigError> {
+        let target = profile ?? activeProfile
+        let result = ConfigStore.saveRawJSON(text, for: target)
+        if case .success(let updated) = result, activeProfile.kind == target.kind {
             config = updated
         }
         return result
     }
 
     func reloadConfig() {
-        config = ConfigStore.load()
+        config = ConfigStore.load(profile: activeProfile)
+    }
+
+    /// v99：切方案唯一入口。内存镜像先更新，再尽量落盘；落盘失败也不影响本次运行。
+    func setActiveProfile(_ profile: ProxyProfile) {
+        activeProfile = profile
+        if !ProfileStore.save(profile) {
+            ProxyLog.info("当前方案未写盘（App Group 不可用），改为随 providerConfiguration 下发：\(profile.kind.title)")
+        }
+        reloadConfig()
     }
 
     func refreshStatus() {
@@ -223,7 +163,7 @@ final class TunnelController: ObservableObject {
             if trafficTimer == nil { startTrafficPolling() }
         } else {
             stopTrafficPolling()
-            resetTrafficSeries()
+            clearLocalCounters()
         }
     }
 
@@ -243,74 +183,48 @@ final class TunnelController: ObservableObject {
         trafficTimer = nil
     }
 
-    private func resetTrafficSeries() {
-        trafficSeries.removeAll()
-        trafficBaseline = nil
-        gatewayRateNow = 0
-        directRateNow = 0
+    /// v93：不再显示网速（三栏改成免流 / 计费 / 并发），采样只留累计字节，断开时清零。
+    /// v94：改名 clearLocalCounters，避免和扩展侧的 resetTraffic() 混淆。
+    private func clearLocalCounters() {
+        liveGatewayBytes = 0
+        liveDirectBytes = 0
     }
 
     /// 每秒向扩展要一次累计字节，用相邻两次的差值算速率。
     func pollTraffic() async {
-        guard isActive, !trafficPolling else { return }
-        guard let session = manager?.connection as? NETunnelProviderSession else {
-            trafficChannelNote = "统计通道：会话类型异常（connection 不是 NETunnelProviderSession）"
-            return
-        }
+        guard isActive, !trafficPolling,
+              let session = manager?.connection as? NETunnelProviderSession else { return }
         trafficPolling = true
         defer { trafficPolling = false }
-        var sendErr: String? = nil
-        let data: Data? = await withCheckedContinuation { cont in
-            do {
-                try session.sendProviderMessage(Data("traffic".utf8)) { cont.resume(returning: $0) }
-            } catch {
-                cont.resume(returning: nil)
-                sendErr = "发送抛错：\(error.localizedDescription)"
-            }
-        }
-        guard let data else {
-            // 三级定位：发送抛错 / traffic 无响应但 diag 存活 / IPC 完全不可达
-            if let sendErr {
-                trafficChannelNote = "统计通道：\(sendErr)"
-                return
-            }
-            // IPC 不可达 → 走本地代理的 /__stats HTTP 端点（普通 socket，不依赖 NE IPC）
-            if await fetchStatsOverHTTP() {
-                return
-            }
-            trafficChannelNote = "IPC 与本地 HTTP 统计均不可达"
-            return
-        }
-        guard let payload = try? JSONDecoder().decode(TrafficPayload.self, from: data) else {
-            trafficChannelNote = "统计通道：扩展返回格式异常（\(data.count) 字节）"
-            return
-        }
-        trafficChannelNote = nil
-        let now = Date()
-        var gatewayRate = 0.0
-        var directRate = 0.0
-        if let base = trafficBaseline {
-            let dt = max(0.25, now.timeIntervalSince(base.at))
-            gatewayRate = max(0, Double(payload.gateway - base.gateway) / dt)
-            directRate = max(0, Double(payload.direct - base.direct) / dt)
-        }
+        // v85：同样加 2 秒超时，扩展不回包时不至于让 trafficPolling 永远为 true。
+        let data = await providerMessage(session, "traffic", timeout: 2)
+        guard let data,
+              let payload = try? JSONDecoder().decode(TrafficPayload.self, from: data) else { return }
         liveGatewayBytes = payload.gateway
         liveDirectBytes = payload.direct
-        trafficBaseline = (now, payload.gateway, payload.direct)
-        gatewayRateNow = gatewayRate
-        directRateNow = directRate
-        trafficSeries.append(TrafficSample(at: now, gatewayRate: gatewayRate, directRate: directRate))
-        if trafficSeries.count > Self.trafficCapacity {
-            trafficSeries.removeFirst(trafficSeries.count - Self.trafficCapacity)
-        }
+        checkBillingGuard(direct: payload.direct)
+        maybeAutoHarvestAllowlist()
     }
 
     private func loadOrCreateManager() async throws -> NETunnelProviderManager {
+        if let task = managerTask { return try await task.value }
+        let task = Task { @MainActor [self] in try await makeOrLoadManager() }
+        managerTask = task
+        defer { managerTask = nil }
+        return try await task.value
+    }
+
+    /// v92：读已有配置；同 bundle 有多条时留一条、其余删掉。
+    /// 重装 / 换签名会留下旧条目，系统「设置 → VPN」里就会看到两个配置。
+    private func makeOrLoadManager() async throws -> NETunnelProviderManager {
         let managers = try await NETunnelProviderManager.loadAllFromPreferences()
-        if let existing = managers.first(where: { manager in
-            guard let proto = manager.protocolConfiguration as? NETunnelProviderProtocol else { return false }
-            return proto.providerBundleIdentifier == TunnelConstants.providerBundleIdentifier
-        }) {
+        let mine = managers.filter { manager in
+            (manager.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier
+                == TunnelConstants.providerBundleIdentifier
+        }
+        if let existing = mine.first(where: { [.connected, .connecting, .reasserting, .disconnecting].contains($0.connection.status) })
+            ?? mine.first(where: { $0.isEnabled })
+            ?? mine.first {
             return existing
         }
 
@@ -330,15 +244,179 @@ final class TunnelController: ObservableObject {
 
     private func providerConfiguration(scope: ProxyScope) -> [String: Any] {
         [
-            TunnelConstants.providerConfigKey: TunnelConstants.configFileName,
+            // v99：方案本身一起下发。原来只下发配置与网关，扩展要靠 App Group 里的 active-profile.json
+            // 才知道是哪套方案；写不进去时它就按云盘跑，反诈/百度全串成云盘。
+            TunnelConstants.profileTextKey: profileJSONText(activeProfile),
+            // v80：配置全文一起带进去。正常签名环境扩展仍读 App Group，读不到才用这份。
+            TunnelConstants.configTextKey: ConfigStore.rawJSON(for: activeProfile),
+            // v95：网关列表和本次选中的出口一起下发 —— App Group 不可写时，改网关 / 选最快出口仍然生效。
+            TunnelConstants.gatewayTextKey: gatewayJSONText(activeProfile.kind),
+            TunnelConstants.preferredGatewayHostKey: preferredHostForProvider(activeProfile.kind) ?? "",
             TunnelConstants.proxyScopeKey: scope.rawValue,
             TunnelConstants.proxyAddressModeKey: proxyAddressMode.rawValue,
             TunnelConstants.gatewayEnabledKey: gatewayEnabled,
             TunnelConstants.routingKey: takeOverRoute,
-        TunnelConstants.lanShareKey: lanShare,
             // v4 的旧键保留，老版本扩展读到它也不会误解成「接管路由」。
             TunnelConstants.fullTunnelKey: scope == .all
         ]
+    }
+
+    // MARK: - 计费守护（v76）
+
+    /// 计费流量超过阈值：报警（本地通知 + 界面横幅）、把原因与最近日志落成异常日志文件、自动重启隧道。
+    @Published var billingGuardEnabled: Bool = BillingGuardPreference.enabled {
+        didSet {
+            BillingGuardPreference.enabled = billingGuardEnabled
+            billingBaseline = liveDirectBytes
+        }
+    }
+    @Published var billingThresholdMB: Int = BillingGuardPreference.thresholdMB {
+        didSet {
+            // v77：Step 步进之外（比如以后接输入框）也把值钳在 20–2000，并回写自身，界面与实际一致。
+            let clamped = min(2000, max(20, billingThresholdMB))
+            if clamped != billingThresholdMB { billingThresholdMB = clamped }  // didSet 内再赋值不会递归
+            BillingGuardPreference.thresholdMB = clamped
+        }
+    }
+    @Published private(set) var billingAlert: String?
+    /// v81：日志里已知的「网关必 403」域名会自动补进直连名单。
+    /// v88：按当前方案（云盘/反诈/百度）各有一份名单；v89 删掉没人显示的 `allowlistCount` 状态。
+    private var lastAutoHarvest = Date.distantPast
+
+    /// v81：把 GATEWAY403 的目标域名自动补进**当前方案**的直连名单，60 秒最多一次。
+    private func maybeAutoHarvestAllowlist() {
+        guard DirectAllowlist.autoHarvestEnabled else { return }
+        let now = Date()
+        guard now.timeIntervalSince(lastAutoHarvest) >= 60 else { return }
+        lastAutoHarvest = now
+        // v86（代码评审 MAJOR）：原来这行在主线程读 2000 行日志 + 解析，采样循环每秒都在跑，
+        // 日志一长就卡 UI。读文件与域名归并放后台，回主线程只更新计数与写日志。
+        let kind = activeProfile.kind
+        Task.detached(priority: .utility) {
+            let added = DirectAllowlist.autoHarvest(from: ProxyLog.recentLines(limit: 2000), for: kind)
+            guard !added.isEmpty else { return }
+            await MainActor.run {
+                ProxyLog.info("\(kind.title)直连名单自动补充：+\(added.count) → \(added.joined(separator: "、"))")
+            }
+        }
+    }
+    /// v78：横幅可以手动清掉，别一直挂在界面上。
+    func clearBillingAlert() { billingAlert = nil }
+    private var billingBaseline = 0
+    private var billingCoolDownUntil: Date?
+
+    /// 每次采样比对一次：跨过阈值才动一次，30 分钟内不重复触发，避免连环重启。
+    private func checkBillingGuard(direct: Int) {
+        guard billingGuardEnabled else { return }
+        if direct < billingBaseline { billingBaseline = direct }        // 计数被清零或隧道重建
+        let limit = max(10, billingThresholdMB) * 1024 * 1024
+        let delta = direct - billingBaseline
+        guard delta >= limit else { return }
+        if let until = billingCoolDownUntil, Date() < until {
+            billingBaseline = direct
+            return
+        }
+        billingBaseline = direct
+        billingCoolDownUntil = Date().addingTimeInterval(30 * 60)
+        Task { await raiseBillingAlert(deltaBytes: delta, totalBytes: direct) }
+    }
+
+    private func raiseBillingAlert(deltaBytes: Int, totalBytes: Int) async {
+        await refreshDiagnostics()
+        let headline = "计费流量异常：新增 \(TrafficFormat.bytes(deltaBytes))，累计 \(TrafficFormat.bytes(totalBytes))，阈值 \(billingThresholdMB) MB"
+        let offenders = Self.billingOffenders(limit: 5)
+        let reason = offenders.isEmpty ? "（最近 4000 行日志里没有解析到计费 SESSION）" : offenders.joined(separator: "\n")
+        billingAlert = headline + "\n" + reason
+        ProxyLog.error(headline)
+        ProxyLog.error("计费去向：\n\(reason)")
+        if let saved = saveBillingAlert(headline: headline, reason: reason) {
+            ProxyLog.info("计费异常日志已保存：\(saved.lastPathComponent)")
+        }
+        notify(title: "计费流量超 \(billingThresholdMB) MB", body: headline + "\n" + (offenders.first ?? ""))
+        restartTunnel(reason: "计费守护")
+    }
+
+    /// 按「计费字节」给最近会话排个序，直接回答「是谁在花计费流量」。
+    private static func billingOffenders(limit: Int) -> [String] {
+        var stats: [String: (direct: Int, count: Int, exit: String)] = [:]
+        for line in ProxyLog.recentLines(limit: 4000) {
+            guard let parsed = parseSession(line), !parsed.gateway else { continue }
+            var item = stats[parsed.host] ?? (0, 0, parsed.exit)
+            item.direct += parsed.bytes
+            item.count += 1
+            item.exit = parsed.exit
+            stats[parsed.host] = item
+        }
+        return stats.sorted { $0.value.direct > $1.value.direct }
+            .prefix(limit)
+            .map { "\($0.key)：计费 \(TrafficFormat.bytes($0.value.direct))（\($0.value.count) 条，最近出口 \($0.value.exit)）" }
+    }
+
+    /// 异常日志单独存 `billing-alerts/`，不会被隧道启动时的自动清日志删掉。
+    private func saveBillingAlert(headline: String, reason: String) -> URL? {
+        guard let base = ConfigStore.containerURL() else { return nil }
+        let dir = base.appendingPathComponent("billing-alerts", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        } catch {
+            return nil
+        }
+        let name = "计费异常-\(Self.fileStampFormatter.string(from: Date())).txt"
+        let url = dir.appendingPathComponent(name)
+        let detail = ProxyLog.recentLines(limit: 400).joined(separator: "\n")
+        let text = headline + "\n\n计费去向：\n" + reason + "\n\n最近日志：\n" + detail + "\n"
+        do {
+            try Data(text.utf8).write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    private func notify(title: String, body: String) {
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            let deliver = {
+                let content = UNMutableNotificationContent()
+                content.title = title
+                content.body = body
+                content.sound = .default
+                let request = UNNotificationRequest(
+                    identifier: "billing-alert-\(Int(Date().timeIntervalSince1970))",
+                    content: content,
+                    trigger: nil)
+                center.add(request, withCompletionHandler: nil)
+            }
+            switch settings.authorizationStatus {
+            case .authorized, .provisional, .ephemeral:
+                deliver()
+            case .notDetermined:
+                center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                    if granted { deliver() }
+                }
+            default:
+                break
+            }
+        }
+    }
+
+    /// 自动重启隧道：先把当前连接停掉，等一秒半再起，让扩展用干净状态重建。
+    /// v77：抽成通用实现，按传入原因写日志，不再固定写「计费守护」。
+    private func restartTunnel(reason: String) {
+        guard isActive else { return }
+        ProxyLog.info("自动重启隧道（\(reason)）")
+        stop()
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            await start()
+            // v78：旧连接偶尔还没完全停，第一次 start 会抛 configurationInvalid；隔 2 秒再试一次。
+            if errorMessage != nil {
+                ProxyLog.error("自动重启首次失败，2 秒后重试：\(errorMessage ?? "")")
+                errorMessage = nil
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                await start()
+            }
+        }
     }
 
     // MARK: - 代理范围
@@ -365,27 +443,6 @@ final class TunnelController: ObservableObject {
 
     /// 开关「接管默认路由」。关掉后代理不再拦截系统流量：其它 App（腾讯视频离线下载、
     /// 游戏、语音这类 UDP / 私有协议）全部恢复正常，代价是网页也不走本地代理。
-    /// 热点共享：开启后扩展把免流代理绑到 0.0.0.0，局域网设备填「手机IP:7078」即可使用。
-    func applyLanShare(_ enabled: Bool) async {
-        LanSharePreference.current = enabled
-        lanShare = enabled
-        guard let manager, let proto = manager.protocolConfiguration as? NETunnelProviderProtocol else {
-            errorMessage = "配置尚未安装，先连接一次即可保存"
-            return
-        }
-        proto.providerConfiguration = providerConfiguration(scope: scope)
-        manager.protocolConfiguration = proto
-        do {
-            try await manager.saveToPreferences()
-            try await manager.loadFromPreferences()
-            errorMessage = enabled
-                ? "已开启热点共享：重新连接后生效，热点设备代理填 手机IP:7078（个人热点通常为 172.20.10.1）"
-                : "已关闭热点共享：重新连接后生效"
-        } catch {
-            errorMessage = describe(error)
-        }
-    }
-
     func applyRouteTakeover(_ enabled: Bool) async {
         RoutePreference.current = enabled
         takeOverRoute = enabled
@@ -408,28 +465,38 @@ final class TunnelController: ObservableObject {
 
     /// 把编辑后的网关列表写回 App Group（`cloudpan-direct.json`），隧道下次启动时读取。
     /// 返回 nil 表示保存成功，否则是给人看的错误文案。
-    func saveGatewayServers(_ servers: [GatewayEndpoint], for profile: ProxyProfile = ProfileStore.load()) -> String? {
+    func saveGatewayServers(_ servers: [GatewayEndpoint], for profile: ProxyProfile? = nil) -> String? {
+        let target = profile ?? activeProfile
         guard !servers.isEmpty else { return "至少要留一个网关" }
-        var policy = ConfigStore.loadGateway(profile) ?? profile.defaultPolicy
+        var policy = effectiveGatewayPolicy(target) ?? target.defaultPolicy
         policy.servers = servers
-        return writeGatewayPolicy(policy, for: profile)
+        return writeGatewayPolicy(policy, for: target)
     }
 
     /// 把某个网关设成优先：写进 `cloudpan-direct.json` 的 `preferredHost`，隧道下次启动按它排第一。
-    func setPreferredGateway(_ endpoint: GatewayEndpoint, for profile: ProxyProfile = ProfileStore.load()) -> String? {
-        var policy = ConfigStore.loadGateway(profile) ?? profile.defaultPolicy
+    /// v96：结果分三态，界面能如实告诉用户「已写盘 / 只本次生效 / 失败」。
+    enum GatewayApplyOutcome: Equatable {
+        case persisted
+        case memoryOnly
+        case failed(String)
+    }
+
+    func setPreferredGateway(_ endpoint: GatewayEndpoint, for profile: ProxyProfile? = nil) -> GatewayApplyOutcome {
+        let target = profile ?? activeProfile
+        var policy = effectiveGatewayPolicy(target) ?? target.defaultPolicy
         policy.preferredHost = endpoint.host
-        guard let error = writeGatewayPolicy(policy, for: profile) else {
-            if ProfileStore.load().kind == profile.kind { preferredGatewayHost = endpoint.host }
-            return nil
-        }
-        return error
+        pendingGatewayHosts[target.kind] = endpoint.host
+        memoryGateway[target.kind] = policy
+        if activeProfile.kind == target.kind { preferredGatewayHost = endpoint.host }
+        guard ConfigStore.isContainerWritable() else { return .memoryOnly }
+        // 探针通过也可能被后续写失败（空间/权限变更），如实报「只本次生效」而不是假成功。
+        return ConfigStore.saveGateway(policy, for: target) ? .persisted : .memoryOnly
     }
 
     /// 改了反诈白名单后缀后，把已存的反诈配置里的旧后缀一起换掉（配置里跟着体现）。
     func syncFraudSuffix(from old: String, to new: String) -> String? {
         guard !old.isEmpty, !new.isEmpty, old != new else { return nil }
-        let current = ProfileStore.load()
+        let current = activeProfile
         let profile = ProxyProfile(kind: .fraud,
                                    fraudVariant: current.fraudVariant,
                                    fraudSuffixA: current.fraudSuffixA,
@@ -447,47 +514,117 @@ final class TunnelController: ObservableObject {
     }
 
     /// 单个网关测延迟：TCP 连上 + CONNECT 握手完成的时间，不经隧道。
-    func measureGateway(host: String, port: Int) async {
+    ///
+    /// v88：必须带「是哪个方案的网关」——握手身份随方案变（云盘/反诈是 `@后缀`，百度是固定请求头），
+    /// 原来一律按当前方案取策略，展开反诈/百度列表测延迟时用的其实是当前方案的握手报文，数字没意义。
+    func measureGateway(host: String, port: Int, kind: ProxyProfileKind = .pan) async {
         let trimmed = host.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty, (1...65535).contains(port) else { return }
-        let policy = ConfigStore.loadGateway() ?? .cloudPanDirect
-        gatewayLatency[trimmed] = -1
+        // 用「当前方案的后缀/A-B 变体」构造，别拿默认后缀顶——否则反诈测延迟用的是 A 的默认后缀。
+        let saved = activeProfile
+        let probeProfile = ProxyProfile(kind: kind, fraudVariant: saved.fraudVariant,
+                                        fraudSuffixA: saved.fraudSuffixA, fraudSuffixB: saved.fraudSuffixB)
+        let policy = ConfigStore.loadGateway(probeProfile) ?? probeProfile.defaultPolicy
+        // v100（评审 MAJOR）：延迟与 403 按「host:port」记。原来只用 host，
+        // 同一 IP 两个端口的两条网关会互相覆盖 —— 测的是一条、显示的是另一条。
+        let key = "\(trimmed):\(port)"
+        gatewayLatency[key] = -1
         let endpoint = GatewayEndpoint(name: trimmed, host: trimmed, port: port)
-        let result = await probe(endpoint: endpoint, pathHost: policy.pathHost, port: port, delHost: policy.delHost)
-        gatewayLatency[trimmed] = result.reachable ? result.milliseconds : -2
+        let result = await probe(endpoint: endpoint, pathHost: policy.pathHost, port: port,
+                                 delHost: policy.delHost, identityHeaders: policy.identityHeaders)
+        gatewayLatency[key] = result.reachable ? result.milliseconds : -2
+        // v96：只在拿到有效状态码时覆盖；探测失败（拿不到状态）不清掉上次的 403 标记。
+        if let status = result.status, status > 0 {
+            gatewayStatus[key] = status
+        }
     }
 
     /// 列表里的网关依次测一遍（串行，免得并发抢同一条蜂窝链路把数字测飘）。
-    func measureAllGateways(_ endpoints: [GatewayEndpoint]) async {
+    func measureAllGateways(_ endpoints: [GatewayEndpoint], kind: ProxyProfileKind = .pan) async {
         for endpoint in endpoints {
-            await measureGateway(host: endpoint.host, port: endpoint.port)
+            await measureGateway(host: endpoint.host, port: endpoint.port, kind: kind)
         }
     }
 
     private func writeGatewayPolicy(_ policy: GatewayPolicy, for profile: ProxyProfile) -> String? {
-        guard ConfigStore.containerURL() != nil else { return "App Group 不可用，网关配置写不进去" }
+        // v95：先记进内存，本次运行一定能用上；App Group 可写再落盘。
+        memoryGateway[profile.kind] = policy
+        guard ConfigStore.isContainerWritable() else { return nil }
         return ConfigStore.saveGateway(policy, for: profile) ? nil : "写入失败：磁盘不可写"
+    }
+
+    /// v95：保存网关后给界面的提示 —— App Group 不可写时要说清楚「只是本次生效」。
+    var gatewayPersistNote: String {
+        appGroupAvailable
+            ? "已保存，扩展下次启动直接读 App Group"
+            : "已生效（App Group 不可用，本次运行有效）"
+    }
+
+    /// v95：当前应生效的网关策略（内存优先，其次 App Group，最后内置预设）。
+    func effectiveGatewayPolicy(_ profile: ProxyProfile? = nil) -> GatewayPolicy? {
+        let target = profile ?? activeProfile
+        return memoryGateway[target.kind] ?? ConfigStore.loadGateway(target)
+    }
+
+    /// v95：本次下发给扩展的出口：用户刚选的 > 策略里存的。
+    /// v99：按「界面当前方案」取，不再读 ProfileStore —— App Group 不可写时那里永远是云盘。
+    private func preferredHostForProvider(_ kind: ProxyProfileKind) -> String? {
+        if let pending = pendingGatewayHosts[kind], !pending.isEmpty { return pending }
+        return effectiveGatewayPolicy(profile(for: kind))?.preferredHost
+    }
+
+    /// 以当前方案为底、只换 kind（反诈的 A/B 后缀等字段要保留）。
+    private func profile(for kind: ProxyProfileKind) -> ProxyProfile {
+        var copy = activeProfile
+        copy.kind = kind
+        return copy
+    }
+
+    /// v95：把生效的网关策略编码成 JSON 下发；编码失败就回空串，扩展退回 App Group。
+    /// v96：同一份策略不重复编码 —— key 由出口列表 / 优先项 / 身份头 / 后缀拼成，变了自己失效。
+    private var gatewayJSONCache: (key: String, text: String)?
+
+    /// v99：当前方案编码成 JSON，随 providerConfiguration 下发。
+    private func profileJSONText(_ profile: ProxyProfile) -> String {
+        guard let data = try? JSONEncoder().encode(profile) else { return "" }
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    private func gatewayJSONText(_ kind: ProxyProfileKind) -> String {
+        guard var policy = effectiveGatewayPolicy(profile(for: kind)) else { return "" }
+        if let host = preferredHostForProvider(kind), !host.isEmpty { policy.preferredHost = host }
+        // v98（评审 MAJOR）：拆成几步再拼，原来 7 项字符串连加会让类型检查超时。
+        let serversKey = policy.servers.map { "\($0.host):\($0.port)" }.joined(separator: ",")
+        let headersKey = policy.identityHeaders?.joined(separator: ";") ?? ""
+        let key = [kind.rawValue, serversKey, policy.preferredHost ?? "", headersKey, policy.pathHost]
+            .joined(separator: "|")
+        if let cache = gatewayJSONCache, cache.key == key { return cache.text }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        guard let data = try? encoder.encode(policy),
+              let text = String(data: data, encoding: .utf8) else { return "" }
+        gatewayJSONCache = (key, text)
+        return text
     }
 
     /// 切换方案后刷新「优先网关」显示（网关列表由界面自己重读）。
     func reloadGatewayPolicy() {
-        preferredGatewayHost = ConfigStore.loadGateway()?.preferredHost
+        pendingGatewayHosts.removeValue(forKey: activeProfile.kind)
+        preferredGatewayHost = effectiveGatewayPolicy()?.preferredHost
     }
 
     /// App Group 是否可用：免费 Apple ID 自签时这一项通常是「否」，
     /// 连带 `proxy.log` 写不进也读不到，扩展日志永远是空的。
     var appGroupAvailable: Bool {
-        ConfigStore.containerURL() != nil
+        ConfigStore.isContainerWritable()
     }
 
-    var logLineCount: Int {
-        ProxyLog.recentLines(limit: 3000).count
-    }
 
     private func probe(endpoint: GatewayEndpoint,
                        pathHost: String,
                        port: Int,
-                       delHost: Bool) async -> GatewayProbeResult {
+                       delHost: Bool,
+                       identityHeaders: [String]? = nil) async -> GatewayProbeResult {
         let started = Date()
         let queue = DispatchQueue(label: "com.zaka.baidudirect.probe.\(endpoint.host)")
         let outcome: (reachable: Bool, status: Int?, detail: String) = await withCheckedContinuation { (cont: CheckedContinuation<(reachable: Bool, status: Int?, detail: String), Never>) in
@@ -509,7 +646,8 @@ final class TunnelController: ObservableObject {
             connection.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
-                    let request = GatewayHandshake.connectRequest(host: pathHost, port: port, delHost: delHost)
+                    let request = GatewayHandshake.connectRequest(host: pathHost, port: port, delHost: delHost,
+                                                                  identityHeaders: identityHeaders)
                     connection.send(content: request, completion: .contentProcessed { error in
                         if let error {
                             finish(false, nil, "握手发送失败：\(error.localizedDescription)")
@@ -553,83 +691,113 @@ final class TunnelController: ObservableObject {
     /// 1. 优先问扩展（`sendProviderMessage`），拿实时计数；
     /// 2. 扩展不回话时，直接读 App Group 里的 `proxy.log`——扩展写的日志 App 进程也能读，
     ///    这样「扩展到底跑没跑、走到哪一步」不再依赖那条 ad hoc 消息是否通。
+    /// v85：给 provider 消息加超时兜底。
+    /// 原来 `sendProviderMessage` 不回包时 continuation 永不 resume，`diagnostics` 一直是 nil，
+    /// 界面就永远停在「正在读隧道计数」（用户报的「时间长了或杀后台进去不计数」就是这个）。
+    private func providerMessage(_ session: NETunnelProviderSession,
+                                 _ command: String,
+                                 timeout: TimeInterval) async -> Data? {
+        let once = ProviderMessageOnce()
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { once.finish(nil) }
+        return await withCheckedContinuation { (cont: CheckedContinuation<Data?, Never>) in
+            once.arm(cont)
+            do {
+                try session.sendProviderMessage(Data(command.utf8)) { data in once.finish(data) }
+            } catch {
+                once.finish(nil)
+            }
+        }
+    }
+
+    /// v101：清日志的唯一入口 —— 本地文件 + 扩展内存缓冲一起清，
+    /// 否则「清空」之后 `recentLogLines()` 又会从扩展把旧日志拉回来。
+    func clearLog() async {
+        ProxyLog.clearFile()
+        guard isActive, let session = manager?.connection as? NETunnelProviderSession else { return }
+        _ = await providerMessage(session, "clearLog", timeout: 2)
+    }
+
+    /// v99：日志统一入口。先向扩展要一份（最新、且 App Group 不可写时也能拿到），
+    /// 扩展没回话再退回本地文件 / 本进程内存缓冲。
+    func recentLogLines(limit: Int = 800) async -> [String] {
+        // 隧道没连上时不问扩展：3 秒超时会拖慢调用方（日志卡刷新、查看日志）。
+        if isActive, let session = manager?.connection as? NETunnelProviderSession,
+           let data = await providerMessage(session, "log", timeout: 3),
+           let lines = try? JSONDecoder().decode([String].self, from: data),
+           !lines.isEmpty {
+            return lines
+        }
+        return ProxyLog.recentLines(limit: limit)
+    }
+
     func refreshDiagnostics() async {
+        // v85：App 被杀后重启时 manager 可能是 nil，先自己重新加载一次，不再干等。
+        if manager == nil { _ = try? await loadOrCreateManager() }
         guard let manager, let session = manager.connection as? NETunnelProviderSession else {
-            diagnostics = TunnelDiagnostics.fallback(
-                config: config,
-                log: ProxyLog.recentLines(limit: 40),
-                note: "取不到 NETunnelProviderSession（VPN 配置可能未安装）"
-            )
+            if diagnostics == nil {
+                diagnostics = TunnelDiagnostics.fallback(config: config,
+                                                        log: ProxyLog.recentLines(limit: 40),
+                                                        note: "取不到 NETunnelProviderSession（VPN 配置可能未安装）")
+            }
+            diagnosticsNote = "取不到 NETunnelProviderSession（VPN 配置可能未安装）"
+            refreshSystemProxy()
             return
         }
-        do {
-            let response = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data?, Error>) in
-                do {
-                    try session.sendProviderMessage(Data("diag".utf8)) { data in
-                        cont.resume(returning: data)
-                    }
-                } catch {
-                    cont.resume(throwing: error)
-                }
+
+        let response = await providerMessage(session, "diag", timeout: 3)
+        if let response, !response.isEmpty,
+           let decoded = try? JSONDecoder().decode(TunnelDiagnostics.self, from: response) {
+            diagnostics = decoded
+            diagnosticsNote = nil
+        } else {
+            // v85：读不到就保留上一次成功的计数，别把界面打成 0；只有从未成功过才给占位。
+            if diagnostics == nil {
+                diagnostics = TunnelDiagnostics.fallback(config: config,
+                                                        log: ProxyLog.recentLines(limit: 40),
+                                                        note: "扩展 3 秒没回诊断")
             }
-            if let response, !response.isEmpty,
-               let decoded = try? JSONDecoder().decode(TunnelDiagnostics.self, from: response) {
-                diagnostics = decoded
-            } else if await fetchDiagnosticsOverHTTP() {
-                // HTTP 通道已在内部填充 diagnostics
-            } else {
-                diagnostics = TunnelDiagnostics.fallback(
-                    config: config,
-                    log: ProxyLog.recentLines(limit: 40),
-                    note: "扩展没返回数据"
-                )
-            }
-        } catch {
-            diagnostics = TunnelDiagnostics.fallback(
-                config: config,
-                log: ProxyLog.recentLines(limit: 40),
-                note: describe(error)
-            )
+            diagnosticsNote = response == nil ? "扩展 3 秒没回诊断（隧道可能正在重启）" : "扩展回的诊断解析失败"
         }
         refreshSystemProxy()
     }
 
     /// 把扩展里的流量计量清零（只清计数，不动隧道）。
-    /// 「一键清除缓存」：清日志、清计数、清曲线、删临时导出文件。
-    /// v64：启动隧道后的自动清理。只清「本次会话」的东西——日志、流量计数、速率曲线——
+    /// v64：启动隧道后的自动清理。只清「本次会话」的东西 —— 日志、流量计数 ——
     /// 不动当前 IP（启动流程里紧接着就要查），也不删临时目录（用户可能正在导出文件）。
     func autoClearOnStart() async {
         ProxyLog.clearFile()
         await resetTraffic()
-        resetTrafficSeries()
-        liveGatewayBytes = 0
-        liveDirectBytes = 0
+        clearLocalCounters()
     }
 
+    /// 「一键清除缓存」：清日志、清计数、删临时导出文件。
     func clearCache() async {
-        ProxyLog.clearFile()
+        await clearLog()
         await resetTraffic()
-        resetTrafficSeries()
-        liveGatewayBytes = 0
-        liveDirectBytes = 0
+        clearLocalCounters()
         currentIP = nil
         currentIPNote = nil
-        Self.clearTemporaryFiles()
+        // v98（评审 MAJOR）：删文件不在主线程做，避免 tmp 里文件多时界面卡一下。
+        await Task.detached(priority: .utility) { Self.clearTemporaryFiles() }.value
     }
 
-    private static func clearTemporaryFiles() {
-        // v98 [MAJOR] 修复：只删自己导出的文件，且移到后台线程
+    /// v98（评审 MAJOR）：只删自己导出的文件（诊断 txt、配置 json）。
+    /// 原来整个 tmp 目录清空 —— 会把系统/其它组件放在 tmp 的东西一起删掉，误伤面太大。
+    nonisolated private static func clearTemporaryFiles() {
         let manager = FileManager.default
         let dir = manager.temporaryDirectory
-        DispatchQueue.global(qos: .utility).async {
-            guard let items = try? manager.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
-            for item in items {
-                let name = item.lastPathComponent
-                if name.hasPrefix("CloudPanDirect诊断") || name.hasPrefix("svpn") {
-                    try? manager.removeItem(at: item)
-                }
-            }
+        guard let items = try? manager.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+        for item in items where isOwnTemporaryFile(item) {
+            try? manager.removeItem(at: item)
         }
+    }
+
+    nonisolated private static func isOwnTemporaryFile(_ url: URL) -> Bool {
+        let name = url.lastPathComponent
+        return name.hasPrefix("CloudPanDirect诊断-")
+            || name.hasPrefix("svpn")        // svpn.json / fraud-svpn.json / baidu-svpn.json
+            || name.hasPrefix("fraud-svpn")
+            || name.hasPrefix("baidu-svpn")
     }
 
     /// 自动查出口 IP：问一次外部服务，看这条隧道真正的出口 IP。
@@ -638,10 +806,10 @@ final class TunnelController: ObservableObject {
         let targets = ["https://api.ipify.org?format=json", "https://myip.ipip.net"]
         for target in targets {
             guard let url = URL(string: target) else { continue }
-            let request = NSMutableURLRequest(url: url)
+            var request = URLRequest(url: url)
             request.timeoutInterval = 6
             request.cachePolicy = .reloadIgnoringLocalCacheData
-            if let data = await fetchBody(request),
+            if let (data, _) = try? await URLSession.shared.data(for: request),
                let text = String(data: data, encoding: .utf8) {
                 let ip = Self.extractIP(from: text)
                 if !ip.isEmpty {
@@ -670,51 +838,12 @@ final class TunnelController: ObservableObject {
     }
 
     func resetTraffic() async {
-        var ipcOK = false
-        if let session = manager?.connection as? NETunnelProviderSession {
-            // v98 [MAJOR] 修复：2 秒超时，扩展不回包时不再死等
-            ipcOK = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
-                let lock = NSLock()
-                var resumed = false
-                func finish(_ v: Bool) {
-                    lock.lock()
-                    if resumed { lock.unlock(); return }
-                    resumed = true
-                    lock.unlock()
-                    cont.resume(returning: v)
-                }
-                do {
-                    try session.sendProviderMessage(Data("resetTraffic".utf8)) { _ in
-                        finish(true)
-                    }
-                } catch {
-                    finish(false)
-                }
-                DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
-                    finish(false)
-                }
-            }
-        }
-        if !ipcOK {
-            await resetTrafficOverHTTP()
-        }
-        resetTrafficSeries()
+        guard let session = manager?.connection as? NETunnelProviderSession else { return }
+        // v98（评审 MAJOR）：加 2 秒超时。原来扩展不回包时 continuation 永不 resume，
+        // 启动自动清理与「一键清除缓存」会一直挂着（和 v85 修的 providerMessage 同类问题）。
+        _ = await providerMessage(session, "resetTraffic", timeout: 2)
+        clearLocalCounters()
         await refreshDiagnostics()
-    }
-
-    private func resetTrafficOverHTTP() async {
-        for host in [TunnelConstants.listenHost, TunnelConstants.tunnelAddress] {
-            guard let url = URL(string: "http://\(host):\(TunnelConstants.listenPort)/__reset") else { continue }
-            let req = NSMutableURLRequest(url: url)
-            req.timeoutInterval = 3
-            req.cachePolicy = .reloadIgnoringLocalCacheData
-            let ok: Bool = await withCheckedContinuation { cont in
-                URLSession.shared.dataTask(with: req as URLRequest) { _, resp, _ in
-                    cont.resume(returning: (resp as? HTTPURLResponse)?.statusCode == 200)
-                }.resume()
-            }
-            if ok { return }
-        }
     }
 
     /// 自检：发一个走系统网络的请求，再看扩展的代理连接数有没有涨。
@@ -746,20 +875,31 @@ final class TunnelController: ObservableObject {
 
         var requestSucceeded = false
         var failureText = ""
-        if let url = URL(string: "https://www.baidu.com/") {
-            let request = NSMutableURLRequest(url: url)
+        // v82：每次自检用一次性会话 + 随机查询参数。
+        // 原来走 URLSession.shared：第二次起点自检会复用 keep-alive / HTTP/2 连接，不再新建 TCP、
+        // 不再新增代理 accept，三个计数都不涨，于是被判成「完全绕过了隧道」——纯假阴性。
+        let nonce = UUID().uuidString.prefix(8).lowercased()
+        if let url = URL(string: "https://www.baidu.com/?_selftest=\(nonce)") {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.httpMaximumConnectionsPerHost = 1
+            configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+            configuration.timeoutIntervalForRequest = 8
+            let session = URLSession(configuration: configuration)
+            var request = URLRequest(url: url)
             request.timeoutInterval = 8
             request.httpMethod = "HEAD"
+            request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
             do {
-                _ = try await fetchThrowing(request)
+                _ = try await session.data(for: request)
                 requestSucceeded = true
             } catch {
                 failureText = error.localizedDescription
             }
+            session.invalidateAndCancel()
         }
 
-        // 用户态栈接管是异步的：等半秒再读，免得把手快当成没生效。
-        try? await Task.sleep(nanoseconds: 600_000_000)
+        // v82：等 1.5 秒再读（原来 600ms，包计数常常还没落账）。
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
         await refreshDiagnostics()
         let proxy = diagnostics?.proxyConnections ?? 0
         let us = diagnostics?.usTcp ?? 0
@@ -774,7 +914,9 @@ final class TunnelController: ObservableObject {
         } else if packets > beforePackets {
             selfTestText = "请求只以 IP 包进了隧道（\(beforePackets) → \(packets)），没建 TCP：多半是 UDP/QUIC 流量。这类不过网关，不免流。"
         } else if requestSucceeded {
-            selfTestText = "请求成功了，但隧道没看到它：这条请求完全绕过了隧道（既没走系统代理，也没走用户态栈）。代理连接 \(beforeProxy) → \(proxy)，TCP \(beforeUs) → \(us)，IP 包 \(beforePackets) → \(packets)。"
+            refreshSystemProxy()
+            let proxyState = systemProxyText ?? "未知"
+            selfTestText = "请求成功了，但这次没观察到新连接（代理连接 \(beforeProxy) → \(proxy)，TCP \(beforeUs) → \(us)，IP 包 \(beforePackets) → \(packets)）。系统代理：\(proxyState)。系统代理已设置时这多半是采样时差，不影响免流；显示「未设置」才说明 App 设的代理没被系统收下。"
         } else {
             selfTestText = "请求失败：\(failureText)。代理连接 \(beforeProxy) → \(proxy)，TCP \(beforeUs) → \(us)，IP 包 \(beforePackets) → \(packets)。"
         }
@@ -787,10 +929,7 @@ final class TunnelController: ObservableObject {
     /// 扩展每关一条会话就落一行 `SESSION host=… exit=… up=… down=…`。
     func exportLog() async -> URL? {
         await refreshDiagnostics()
-        var full = ProxyLog.fullText()
-        if full.isEmpty, let diagLines = diagnostics?.recentLog {
-            full = diagLines.joined(separator: "\n")
-        }
+        let full = ProxyLog.fullText()
         let lines = full.components(separatedBy: "\n").filter { !$0.isEmpty }
 
         var stats: [String: HostStat] = [:]
@@ -831,7 +970,8 @@ final class TunnelController: ObservableObject {
         if let d {
             out.append("拆分：代理路径走网关 \(TrafficFormat.bytes(d.trafficProxyGw ?? 0)) / 用户态栈走网关 \(TrafficFormat.bytes(d.trafficStackGw ?? 0))")
             out.append("网关建隧道：\(d.gatewayExits ?? "未测")    并发：\(d.gatewaySlot ?? "未测")")
-            out.append("用户态栈：TCP \(d.usTcp ?? 0) 条 / UDP \(d.usUdp ?? 0) 个 / 丢弃 \(d.usDropped ?? 0)    走网关成功 \(d.usGwTcp ?? 0) / 失败 \(d.usGwFail ?? 0) / 直连 \(d.usDirect ?? 0) / 按 IP 走网关 \(d.usIpTunnel ?? 0) / 缺域名 \(d.usHostMiss ?? 0)"
+            out.append("用户态栈 UDP 积压丢弃：\(d.udpPendingDropped ?? 0) 个（v102，非 0 说明 ready 前积压过）")
+        out.append("用户态栈：TCP \(d.usTcp ?? 0) 条 / UDP \(d.usUdp ?? 0) 个 / 丢弃 \(d.usDropped ?? 0)    走网关成功 \(d.usGwTcp ?? 0) / 失败 \(d.usGwFail ?? 0) / 直连 \(d.usDirect ?? 0) / 按 IP 走网关 \(d.usIpTunnel ?? 0)"
                 + ((d.usQuicDropped ?? 0) > 0 ? " / QUIC 丢弃 \(d.usQuicDropped ?? 0)" : ""))
             out.append("隧道内 IP 包 \(d.packetCount) / 网页 SYN \(d.webSynLeaked ?? 0) / UDP 包 \(d.udpPackets ?? 0)")
             out.append("扩展出网自检：\(d.extProbe ?? "未测")")
@@ -935,24 +1075,6 @@ final class TunnelController: ObservableObject {
         }
         return error.localizedDescription
     }
-    // iOS15 兼容：结构体 URLRequest 是 iOS16 才引入的；这里改用 NSMutableURLRequest
-    // + completion 版 dataTask（两代 SDK 下都只走 ObjC 桥接，不依赖 iOS16 Swift 符号）。
-    private func fetchBody(_ request: NSMutableURLRequest) async -> Data? {
-        await withCheckedContinuation { cont in
-            URLSession.shared.dataTask(with: request as URLRequest) { data, _, _ in
-                cont.resume(returning: data)
-            }.resume()
-        }
-    }
-
-    private func fetchThrowing(_ request: NSMutableURLRequest) async throws -> Data? {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data?, Error>) in
-            URLSession.shared.dataTask(with: request as URLRequest) { data, _, error in
-                if let error { cont.resume(throwing: error) }
-                else { cont.resume(returning: data) }
-            }.resume()
-        }
-    }
 }
 
 struct TunnelDiagnostics: Decodable {
@@ -977,8 +1099,6 @@ struct TunnelDiagnostics: Decodable {
     let gatewayServers: [String]?
     let activeGateway: String?
     let proxyAddressMode: String?
-    /// 是否因为「系统没采纳代理」自动回退过路由。
-    let autoReverted: Bool?
     /// 隧道内收到的、发往 80/443 的 TCP SYN 数量（正常应为 0）。
     let webSynLeaked: Int?
     /// 隧道内收到的 UDP 包数：腾讯视频离线下载、QUIC、语音都在这类。
@@ -990,24 +1110,28 @@ struct TunnelDiagnostics: Decodable {
     let usGwTcp: Int?
     let usGwFail: Int?
     let usDirect: Int?
-    let usHostMiss: Int?
     /// 嗅探不到域名、按目标 IP 走网关的条数（v44）。
     let usIpTunnel: Int?
     /// v67：隧道内被主动丢掉的 QUIC（UDP 443）包数。
     let usQuicDropped: Int?
+    /// v102：UDP 流还没 ready 时积压超 64 个被丢掉的包数。语音卡顿时先看这项。
+    let udpPendingDropped: Int?
     let trafficGateway: Int?
     let trafficDirect: Int?
     let trafficProxyGw: Int?
     let trafficStackGw: Int?
-    let trafficSince: String?
     /// 扩展自身出网自检结果。
     let extProbe: String?
     /// 扩展侧网关探测：白名单域名 vs 真实目标 的 CONNECT 状态。
     let gatewayProbe: String?
-    /// 「云盘直连.apk」里 svpn.json 指的那条出口（220.181.7.1:443）探测结果。
-    let apkExitProbe: String?
+    /// v94：当前实际在用网关的 IP（首页「网关」行的副标题用），拿不到时回退首选网关。
+    let activeGatewayHost: String?
     /// 网关并发占用（软上限，超发仍放行）。
     let gatewaySlot: String?
+    /// v93：并发的结构化数字，首页三栏直接显示「已用/上限」与超发次数。
+    let gatewaySlotUsed: Int?
+    let gatewaySlotLimit: Int?
+    let gatewaySlotOverflow: Int?
     /// 网关建隧道成功 / 失败的条数。
     let gatewayExits: String?
 
@@ -1042,10 +1166,10 @@ struct TunnelDiagnostics: Decodable {
         return name.isEmpty ? "尚未建立隧道" : name
     }
 
-    var trafficDirectText: String { TrafficFormat.bytes(trafficDirect ?? 0) }
+
+    /// v98：`trafficSince` 已随冗余字段一起删掉，这里只留拆分字节（诊断卡「流量细项」那一行要用）。
     var trafficBreakdownText: String {
-        let since = trafficSince.map { "（自 \($0) 起）" } ?? ""
-        return "代理路径 \(TrafficFormat.bytes(trafficProxyGw ?? 0)) · 用户态栈 \(TrafficFormat.bytes(trafficStackGw ?? 0))\(since)"
+        "代理路径 \(TrafficFormat.bytes(trafficProxyGw ?? 0)) · 用户态栈 \(TrafficFormat.bytes(trafficStackGw ?? 0))"
     }
 
     var addressModeText: String {
@@ -1076,7 +1200,6 @@ struct TunnelDiagnostics: Decodable {
             gatewayServers: nil,
             activeGateway: nil,
             proxyAddressMode: nil,
-            autoReverted: nil,
             webSynLeaked: nil,
             udpPackets: nil,
             usTcp: nil,
@@ -1085,18 +1208,20 @@ struct TunnelDiagnostics: Decodable {
             usGwTcp: nil,
             usGwFail: nil,
             usDirect: nil,
-            usHostMiss: nil,
             usIpTunnel: nil,
             usQuicDropped: nil,
+            udpPendingDropped: nil,
             trafficGateway: nil,
             trafficDirect: nil,
             trafficProxyGw: nil,
             trafficStackGw: nil,
-            trafficSince: nil,
             extProbe: nil,
             gatewayProbe: nil,
-            apkExitProbe: nil,
+            activeGatewayHost: nil,
             gatewaySlot: nil,
+            gatewaySlotUsed: nil,
+            gatewaySlotLimit: nil,
+            gatewaySlotOverflow: nil,
             gatewayExits: nil
         )
     }
@@ -1158,15 +1283,6 @@ enum GatewayPreference {
     }
 }
 
-enum LanSharePreference {
-    private static let key = TunnelConstants.lanShareKey
-
-    static var current: Bool {
-        get { UserDefaults.standard.bool(forKey: key) }
-        set { UserDefaults.standard.set(newValue, forKey: key) }
-    }
-}
-
 enum RoutePreference {
     private static let key = TunnelConstants.routingKey
 
@@ -1201,21 +1317,10 @@ enum ProxyScopePreference {
     }
 }
 
-/// 一次流量采样：1 秒一个点，用来画曲线。
-struct TrafficSample: Identifiable {
-    let id = UUID()
-    let at: Date
-    let gatewayRate: Double
-    let directRate: Double
-}
-
 /// 扩展回给 `traffic` 指令的精简负载。
 private struct TrafficPayload: Decodable {
     let gateway: Int
     let direct: Int
-    let proxyGateway: Int
-    let stackGateway: Int
-    let uptime: Int
 }
 
 /// 导出时按域名归账：合计 / 走网关 / 没走网关 / 连接数 / 最近出口。
@@ -1234,3 +1339,52 @@ struct HostStat {
     }
 }
 
+/// v76：计费守护的偏好。默认开启、阈值 100MB。
+enum BillingGuardPreference {
+    private static let enabledKey = "billing.guard"
+    private static let thresholdKey = "billing.thresholdMB"
+
+    static var enabled: Bool {
+        get { (UserDefaults.standard.object(forKey: enabledKey) as? Bool) ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
+    }
+
+    static var thresholdMB: Int {
+        get {
+            let value = UserDefaults.standard.integer(forKey: thresholdKey)
+            return value > 0 ? value : 100
+        }
+        set { UserDefaults.standard.set(newValue, forKey: thresholdKey) }
+    }
+}
+
+/// v85：provider 消息的回调只允许结算一次（超时与正常回包竞速），否则 continuation 会被 resume 两次。
+private final class ProviderMessageOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var finished = false
+    private var continuation: CheckedContinuation<Data?, Never>?
+
+    func arm(_ continuation: CheckedContinuation<Data?, Never>) {
+        lock.lock()
+        if finished {
+            lock.unlock()
+            continuation.resume(returning: nil)
+            return
+        }
+        self.continuation = continuation
+        lock.unlock()
+    }
+
+    func finish(_ value: Data?) {
+        lock.lock()
+        if finished {
+            lock.unlock()
+            return
+        }
+        finished = true
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        pending?.resume(returning: value)
+    }
+}

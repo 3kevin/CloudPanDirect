@@ -10,12 +10,12 @@ public enum TunnelConstants {
     /// 隧道自身的虚拟地址：隧道设置生效后才存在，作为代理地址的备选（也是首选）。
     public static let tunnelAddress = "198.18.0.1"
     public static let listenPort: UInt16 = 7078
-    /// 热点共享开关键：写入 providerConfiguration 传给扩展。
-    public static let lanShareKey = "lanShare"
     /// 配置文件名，沿用 Android 侧的命名，方便直接复制原文件。
     public static let configFileName = "svpn.json"
-    /// 通过 providerConfiguration 传给扩展的键。
-    public static let providerConfigKey = "configFileName"
+    /// v99：当前方案（ProxyProfile）JSON 全文。App Group 写不进去时，扩展靠它知道该用哪套配置、
+    /// 哪份网关、哪一份直连名单；否则 `ProfileStore.load()` 会静默退回云盘默认值，
+    /// 反诈 / 百度就都按云盘跑了（v99 修的就是这一条）。
+    public static let profileTextKey = "profileText"
     /// 代理范围（v5）："matched" 只代理规则域名，"all" 代理全部网页流量。
     public static let proxyScopeKey = "proxyScope"
     /// v4 的旧键：是否接管默认路由。仅作向后兼容读取，v5 起永不接管路由。
@@ -29,6 +29,36 @@ public enum TunnelConstants {
     public static let gatewayFileName = "cloudpan-direct.json"
     /// 代理地址走法："loopback"（127.0.0.1，默认）或 "tunnel"（198.18.0.1 + 把它的 /32 纳入隧道）。
     public static let proxyAddressModeKey = "proxyAddressMode"
+    /// v80：配置 JSON 全文。App 建隧道时一起塞进 providerConfiguration，
+    /// App Group 拿不到时，扩展靠它把配置带进来。
+    public static let configTextKey = "configText"
+    /// v84：每条网关的并发上限（App Group UserDefaults）。总容量 = 该值 × 网关数，扩展侧 2 秒刷新。
+    public static let gatewaySlotsKey = "gateway.slotsPerHost"
+    /// v95：网关策略 JSON 全文。App Group 写不进去时，改过的网关与选中出口靠它下发。
+    public static let gatewayTextKey = "gatewayText"
+    /// v95：本次要用哪条网关（host）。开始免流前测完延迟挑最低的那条，直接下发，不依赖落盘。
+    public static let preferredGatewayHostKey = "preferredGatewayHost"
+}
+
+/// v84：每条网关的并发上限。总容量 = 该值 × 网关数；改完扩展侧 2 秒内跟随，不用重连隧道。
+/// 依据：诊断里「并发 44/40，超发 34 次」——上限打满后多出来的连接只能排队等槽位，握手延迟会叠加。
+public enum GatewaySlotPreference {
+    public static let minimum = 4
+    public static let maximum = 32
+    /// v92：默认每个网关 16 条（总容量 = 16 × 网关数）。原来 8 条在诊断里常打满，超发只能排队。
+    public static let defaultPerHost = 16
+
+    public static var perHost: Int {
+        get {
+            let value = UserDefaults(suiteName: AppGroup.identifier)?.integer(forKey: TunnelConstants.gatewaySlotsKey) ?? 0
+            guard value > 0 else { return defaultPerHost }
+            return min(maximum, max(minimum, value))
+        }
+        set {
+            let clamped = min(maximum, max(minimum, newValue))
+            UserDefaults(suiteName: AppGroup.identifier)?.set(clamped, forKey: TunnelConstants.gatewaySlotsKey)
+        }
+    }
 }
 
 /// 代理范围，决定系统代理作用到哪些请求上。
@@ -84,20 +114,33 @@ public struct GatewayPolicy: Codable, Equatable {
     public var suffixHosts: [String]?
     /// true 表示不发送默认的 `Host:` 头（对应 `del_host: true`）。
     public var delHost: Bool
+    /// v88：不用 `@` 后缀的方案（百度直连）靠固定请求头携带免流身份，例如
+    /// `Host: 153.3.236.22:443` + `X-T5-Auth: 683556433`（对应 Mihomo 配置里的 `headers:`）。
+    /// 每行原样写进 CONNECT 握手；为空则维持 `@后缀` 那一套。
+    public var identityHeaders: [String]?
     public var servers: [GatewayEndpoint]
     /// v52：用户在 App 里手动点「用这个」指定的优先网关（存 host）。为空就按上次成功的顺序。
     public var preferredHost: String?
 
     public init(name: String, note: String, pathHost: String, delHost: Bool,
+                identityHeaders: [String]? = nil,
                 suffixHosts: [String]? = nil, servers: [GatewayEndpoint],
                 preferredHost: String? = nil) {
         self.name = name
         self.note = note
         self.pathHost = pathHost
         self.delHost = delHost
+        self.identityHeaders = identityHeaders
         self.suffixHosts = suffixHosts
         self.servers = servers
         self.preferredHost = preferredHost
+    }
+
+    /// 握手日志里的身份描述：有固定头就写第一行头，否则写 `@后缀`。
+    public var identityText: String {
+        if let first = identityHeaders?.first, !first.isEmpty { return first }
+        let suffix = activeSuffix
+        return suffix.isEmpty ? "无免流标识" : "@" + suffix
     }
 
     /// 把「手动指定的优先网关」提到最前，其余保持原顺序。代理路径与用户态栈都用它。
@@ -163,17 +206,54 @@ public struct GatewayPolicy: Codable, Equatable {
     public static func fraudDirect(variant: Int) -> GatewayPolicy {
         variant == 1 ? .fraudDirectB : .fraudDirectA
     }
+
+    /// v88：百度直连（Mihomo X v1.9.82 `data/proxies/百度直连.yaml` 原样）。
+    /// 与云盘/反诈的区别在于**不用 `@` 后缀**：免流身份由固定请求头承担
+    /// （`Host: 153.3.236.22:443` + `X-T5-Auth: 683556433`），DPI 认这两行。
+    /// 出口是百度 CDN 的 17 个入口（电信/联通/移动骨干 + 两个百度域名）。
+    public static let baiduDirect = GatewayPolicy(
+        name: "百度直连",
+        note: "百度直连 · 免流身份走请求头（Host 153.3.236.22:443 + X-T5-Auth）",
+        pathHost: "",
+        delHost: true,
+        identityHeaders: ["Host: 153.3.236.22:443", "X-T5-Auth: 683556433"],
+        servers: baiduGateways
+    )
+
+    /// 百度直连的 17 个出口，名称与顺序照 Mihomo 配置。
+    public static let baiduGateways: [GatewayEndpoint] = [
+        GatewayEndpoint(name: "南京电信A", host: "180.101.50.208"),
+        GatewayEndpoint(name: "南京电信B", host: "180.101.50.249"),
+        GatewayEndpoint(name: "北京电信A", host: "220.181.7.1"),
+        GatewayEndpoint(name: "北京电信B", host: "220.181.33.174"),
+        GatewayEndpoint(name: "北京电信C", host: "220.181.111.189"),
+        GatewayEndpoint(name: "广州电信A", host: "14.215.182.75"),
+        GatewayEndpoint(name: "保定联通A", host: "110.242.70.68"),
+        GatewayEndpoint(name: "保定联通C", host: "110.242.70.69"),
+        GatewayEndpoint(name: "南京联通A", host: "153.3.237.117"),
+        GatewayEndpoint(name: "苏州联通A", host: "157.0.146.158"),
+        GatewayEndpoint(name: "南京移动A", host: "36.155.169.188"),
+        GatewayEndpoint(name: "广州移动A", host: "183.240.98.84"),
+        GatewayEndpoint(name: "百度域名A", host: "cloudnproxy.n.shifen.com"),
+        GatewayEndpoint(name: "百度域名B", host: "cloudnproxy.baidu.com"),
+        GatewayEndpoint(name: "北京电信D", host: "39.156.69.198"),
+        GatewayEndpoint(name: "北京联通D", host: "39.156.69.198"),
+        GatewayEndpoint(name: "北京移动D", host: "39.156.69.198")
+    ]
 }
 
-/// 两套免流方案：联通云盘 / 反诈直连。各自一份网关配置，互不覆盖。
+/// 三套免流方案：联通云盘 / 反诈直连 / 百度直连。各自一份网关配置与 svpn 配置，互不覆盖。
 public enum ProxyProfileKind: String, Codable, CaseIterable {
     case pan = "pan"
     case fraud = "fraud"
+    /// v88：百度直连（免流身份走请求头，不是 `@` 后缀）。
+    case baidu = "baidu"
 
     public var title: String {
         switch self {
         case .pan: return "联通云盘"
         case .fraud: return "反诈直连"
+        case .baidu: return "百度直连"
         }
     }
 
@@ -182,6 +262,7 @@ public enum ProxyProfileKind: String, Codable, CaseIterable {
         switch self {
         case .pan: return TunnelConstants.gatewayFileName   // cloudpan-direct.json
         case .fraud: return "fraud-direct.json"
+        case .baidu: return "baidu-direct.json"
         }
     }
 
@@ -190,6 +271,7 @@ public enum ProxyProfileKind: String, Codable, CaseIterable {
         switch self {
         case .pan: return TunnelConstants.configFileName     // svpn.json
         case .fraud: return "fraud-svpn.json"
+        case .baidu: return "baidu-svpn.json"
         }
     }
 }
@@ -261,7 +343,26 @@ public struct ProxyProfile: Codable, Equatable {
         case .fraud:
             return .fraudDirect(suffix: fraudSuffix,
                                    name: "反诈直连\(fraudVariant == 1 ? "B" : "A")")
+        case .baidu: return .baiduDirect
         }
+    }
+}
+
+/// v99：App 自己的 UserDefaults 备份。App Group 不可写（签名未带该授权 / 重装换签名）时，
+/// `ProfileStore` 那份写不进去，重启 App 就会退回云盘——把方案同时存进 App 沙箱，
+/// 重启后仍能恢复上次选的方案；扩展靠 providerConfiguration 里的 profileText，不读这里。
+public enum ProfilePreference {
+    private static let key = "profile.current"
+
+    public static func save(_ profile: ProxyProfile) {
+        guard let data = try? JSONEncoder().encode(profile) else { return }
+        UserDefaults.standard.set(data, forKey: key)
+    }
+
+    public static func load() -> ProxyProfile? {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let profile = try? JSONDecoder().decode(ProxyProfile.self, from: data) else { return nil }
+        return profile
     }
 }
 
@@ -271,12 +372,12 @@ public enum ProfileStore {
 
     public static func load() -> ProxyProfile {
         purgeLegacyFiles()
-        guard let url = ConfigStore.containerURL()?.appendingPathComponent(fileName),
-              let data = try? Data(contentsOf: url),
-              let profile = try? JSONDecoder().decode(ProxyProfile.self, from: data) else {
-            return ProxyProfile()
+        if let url = ConfigStore.containerURL()?.appendingPathComponent(fileName),
+           let data = try? Data(contentsOf: url),
+           let profile = try? JSONDecoder().decode(ProxyProfile.self, from: data) {
+            return profile
         }
-        return profile
+        return ProfilePreference.load() ?? ProxyProfile()
     }
 
     /// v61：手厅方案下线，删掉它遗留的两份文件（网关列表 + svpn 配置）。
@@ -290,139 +391,14 @@ public enum ProfileStore {
 
     @discardableResult
     public static func save(_ profile: ProxyProfile) -> Bool {
+        // v99：先写 App 自己的 UserDefaults（一定可写），App Group 失败也不至于重启回云盘。
+        ProfilePreference.save(profile)
         guard let url = ConfigStore.containerURL()?.appendingPathComponent(fileName) else { return false }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(profile) else { return false }
         return (try? data.write(to: url, options: .atomic)) != nil
     }
-}
-
-/// Mihomo X v1.9.82 里三份免流配置的原文（App 内可直接查看、导出，便于对照网关与后缀）。
-public enum ProfileYAML {
-    public static func text(for profile: ProxyProfile) -> String {
-        switch profile.kind {
-        case .pan: return cloudPan
-        case .fraud: return profile.fraudVariant == 1 ? fraudB : fraudA
-        }
-    }
-
-    public static let cloudPan = """
-proxies:
-  - name: 保定联通A
-    server: 110.242.70.68
-    type: http
-    port: 443
-    path: "@hydownload.pan.wo.cn"
-    del_host: true
-    udp: false
-  - name: 保定联通B
-    server: 110.242.70.69
-    type: http
-    port: 443
-    path: "@hydownload.pan.wo.cn"
-    del_host: true
-    udp: false
-  - name: 南京联通A
-    server: 153.3.237.117
-    type: http
-    port: 443
-    path: "@hydownload.pan.wo.cn"
-    del_host: true
-    udp: false
-  - name: 苏州联通A
-    server: 157.0.146.158
-    type: http
-    port: 443
-    path: "@hydownload.pan.wo.cn"
-    del_host: true
-    udp: false
-  - name: 北京联通D
-    server: 39.156.69.198
-    type: http
-    port: 443
-    path: "@hydownload.pan.wo.cn"
-    del_host: true
-    udp: false
-"""
-
-    public static let fraudA = """
-proxies:
-  - name: 保定联通A
-    server: 110.242.70.68
-    type: http
-    port: 443
-    path: "@dm.wo.com.cn"
-    del_host: true
-    udp: false
-  - name: 保定联通B
-    server: 110.242.70.69
-    type: http
-    port: 443
-    path: "@dm.wo.com.cn"
-    del_host: true
-    udp: false
-  - name: 南京联通A
-    server: 153.3.237.117
-    type: http
-    port: 443
-    path: "@dm.wo.com.cn"
-    del_host: true
-    udp: false
-  - name: 苏州联通A
-    server: 157.0.146.158
-    type: http
-    port: 443
-    path: "@dm.wo.com.cn"
-    del_host: true
-    udp: false
-  - name: 北京联通D
-    server: 39.156.69.198
-    type: http
-    port: 443
-    path: "@dm.wo.com.cn"
-    del_host: true
-    udp: false
-"""
-
-    public static let fraudB = """
-proxies:
-  - name: 保定联通A
-    server: 110.242.70.68
-    type: http
-    port: 443
-    path: "@dm.wo.com.cn:18080"
-    del_host: true
-    udp: false
-  - name: 保定联通B
-    server: 110.242.70.69
-    type: http
-    port: 443
-    path: "@dm.wo.com.cn:18080"
-    del_host: true
-    udp: false
-  - name: 南京联通A
-    server: 153.3.237.117
-    type: http
-    port: 443
-    path: "@dm.wo.com.cn:18080"
-    del_host: true
-    udp: false
-  - name: 苏州联通A
-    server: 157.0.146.158
-    type: http
-    port: 443
-    path: "@dm.wo.com.cn:18080"
-    del_host: true
-    udp: false
-  - name: 北京联通D
-    server: 39.156.69.198
-    type: http
-    port: 443
-    path: "@dm.wo.com.cn:18080"
-    del_host: true
-    udp: false
-"""
 }
 
 /// 网关握手报文的构造，单独抽出来便于逐字节回归。
@@ -438,14 +414,21 @@ public enum GatewayHandshake {
     /// 旧实现只发 `CONNECT host:port`，能上网但没有任何免流标识 —— 那是「走网关却一分不免」的根因。
     public static func connectRequest(host: String, port: Int,
                                       suffix: String? = nil,
-                                      delHost: Bool = true) -> Data {
+                                      delHost: Bool = true,
+                                      identityHeaders: [String]? = nil) -> Data {
         let authority = "\(host):\(port)"
         var line = "CONNECT " + authority
-        if let suffix, !suffix.isEmpty {
+        if let identityHeaders, !identityHeaders.isEmpty {
+            // v88：百度直连形态——CONNECT 行不带 `@后缀`，身份靠下面的固定请求头。
+        } else if let suffix, !suffix.isEmpty {
             line += "@" + suffix
         }
         line += " HTTP/1.1\r\n"
-        if !delHost {
+        if let identityHeaders, !identityHeaders.isEmpty {
+            for header in identityHeaders where !header.isEmpty {
+                line += header.hasSuffix("\r\n") ? header : header + "\r\n"
+            }
+        } else if !delHost {
             line += "Host: \(authority)\r\n"     // 网关见非空 Host 会 403，默认不写
         }
         line += "\r\n"
@@ -582,12 +565,19 @@ public struct ProxyConfig: Codable, Equatable {
     public var note: String
     public var api: API
     public var core: Core
+    /// v88：显式点名「哪些主机才改写」。
+    ///
+    /// 云盘/反诈是从模板里的 `@后缀` 反推 `matchHosts`，而百度直连的免流身份写在请求头里、
+    /// 模板里没有后缀，反推不出要改写哪些站点 —— 这类方案直接给出名单（百度系域名）。
+    public var matchHostsOverride: [String]?
 
-    public init(name: String, note: String, api: API, core: Core) {
+    public init(name: String, note: String, api: API, core: Core,
+                matchHostsOverride: [String]? = nil) {
         self.name = name
         self.note = note
         self.api = api
         self.core = core
+        self.matchHostsOverride = matchHostsOverride
     }
 }
 
@@ -627,6 +617,32 @@ public extension ProxyConfig {
         return config
     }
 
+    /// v88：百度直连的默认配置。
+    ///
+    /// 与云盘/反诈的差别：
+    /// - 模板里没有 `@后缀`，免流身份是 `Host: 153.3.236.22:443` + `X-T5-Auth: 683556433`；
+    /// - 改写目标固定到百度这个入口 IP（与 Host 头一致），`forward = false`；
+    /// - `matchHostsOverride` 直接点名百度系域名 —— 没有后缀就反推不出要改写谁，
+    ///   不点名的话整机流量都会被改写，那是「开隧道就断网」的老坑。
+    static func baidu() -> ProxyConfig {
+        var config = ProxyConfig.fallback
+        config.name = "百度直连"
+        config.note = "百度直连 · 免流身份走请求头（Host 153.3.236.22:443 + X-T5-Auth）"
+        config.core.http.ip = ""
+        config.core.https.ip = "153.3.236.22"
+        config.core.https.forward = false
+        config.core.https.del = "Host,X-Online-Host"
+        config.core.https.first = "[M] [H] [V]\r\nHost: 153.3.236.22:443\r\nX-T5-Auth: 683556433\r\n"
+        config.matchHostsOverride = baiduMatchHosts
+        return config
+    }
+
+    /// 百度直连点名的域名族（只会改写这些站点，其余照旧直连）。
+    static let baiduMatchHosts = [
+        "baidu.com", "baidubce.com", "bcebos.com", "bdstatic.com",
+        "bdimg.com", "shifen.com", "nuomi.com", "baidupcs.com"
+    ]
+
     /// 把逗号分隔的请求头名拆成集合，忽略空白与空项。
     static func headerNames(from list: String) -> Set<String> {
         let names = list
@@ -658,6 +674,12 @@ public extension ProxyConfig {
             guard !Self.isValidIPv4(value) else { return }
             guard !hosts.contains(where: { $0.caseInsensitiveCompare(value) == .orderedSame }) else { return }
             hosts.append(value.lowercased())
+        }
+
+        // v88：显式名单优先（百度直连靠请求头标识，模板里没有后缀可反推）。
+        if let override = matchHostsOverride, !override.isEmpty {
+            for value in override { add(value) }
+            return hosts
         }
 
         add(Self.whitelistHost(inTemplate: core.https.first))
@@ -777,14 +799,6 @@ public final class TrafficMeter {
 
 /// 字节数转人话。
 public enum TrafficFormat {
-
-    /// 速率（字节/秒）转人话，给实时图表用。
-    public static func rate(_ value: Double) -> String {
-        guard value >= 1 else { return "0 B/s" }
-        if value < 1024 { return String(format: "%.0f B/s", value) }
-        if value < 1024 * 1024 { return String(format: "%.1f KB/s", value / 1024) }
-        return String(format: "%.2f MB/s", value / 1024 / 1024)
-    }
 
     public static func bytes(_ value: Int) -> String {
         guard value > 0 else { return "0 B" }

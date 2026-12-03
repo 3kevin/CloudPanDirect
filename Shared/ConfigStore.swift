@@ -3,12 +3,12 @@ import os
 
 /// App Group，用于 App 与扩展共享配置文件。
 ///
-/// v49：自签（自己的证书 / ldid / TrollStore）之后 Team 与 App Group 都会变，写死原工程的
-/// `group.97e2c3b828256b4e.1` 会让主 App 与扩展各回各的沙盒，配置同步直接失效。
-/// 签名后按三级顺序解析，尽量让两边指到同一个容器：
+/// v101：不再为未授权的签名环境留任何回退容器 —— 拿不到 App Group 就是拿不到，
+/// 功能改由「配置与方案随隧道配置内联下发 + 日志内存兜底」承担（v99/v100 已完成）。
+/// 应用组标识按顺序解析，保证主 App 与扩展指到同一个容器：
 /// 1. 包内 `embedded.mobileprovision` 的 Entitlements（证书签一定有，组就是签名时给的那个）；
-/// 2. Info.plist 的 `CloudPanAppGroup`（自签工具改了 Info.plist 的情况）；
-/// 3. 原工程默认值（ldid / TrollStore 无描述文件时走这里）。
+/// 2. Info.plist 的 `CloudPanAppGroup`（工程里配过的情况）；
+/// 3. 原工程默认值。
 public enum AppGroup {
 
     /// 原工程（Team J5UV7P5T5C）的 App Group。
@@ -48,12 +48,57 @@ public enum AppGroup {
 /// 配置的读取与写入。优先 App Group 共享目录，其次扩展内置资源，最后用兜底常量。
 public enum ConfigStore {
 
+    private static let containerURLLock = NSLock()
+    private static var cachedContainerURL: URL?
+    private static var cachedContainerAt = Date.distantFuture
+
+    /// v86（代码评审 MAJOR）：`ProxyLog.fileURL()` 每条日志都会调到这里，原来每次都是一次系统调用。
+    /// 这里缓存结果：成功缓存 1 小时，失败 30 秒后重试。
+    /// v101：删掉了 `/var/mobile/Library/Preferences/CloudPanDirect` 那条伪签名回退分支。
     public static func containerURL() -> URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppGroup.identifier)
+        containerURLLock.lock()
+        if Date() < cachedContainerAt {
+            let value = cachedContainerURL
+            containerURLLock.unlock()
+            return value
+        }
+        containerURLLock.unlock()
+
+        let resolved = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: AppGroup.identifier)
+
+        containerURLLock.lock()
+        cachedContainerURL = resolved
+        cachedContainerAt = Date().addingTimeInterval(resolved == nil ? 30 : 3600)
+        containerURLLock.unlock()
+        return resolved
     }
 
-    public static func configURL() -> URL? {
-        configURL(ProfileStore.load())
+    /// v100（评审 MAJOR）：`containerURL() != nil` 不代表能写（容器存在但无写权限时同样是真值），
+    /// 界面会因此假报「已写盘」。这里真写一个探针文件判定：成功缓存 1 小时，失败 60 秒后重试。
+    private static var cachedWritable: Bool?
+    private static var cachedWritableAt = Date.distantPast
+
+    public static func isContainerWritable() -> Bool {
+        containerURLLock.lock()
+        if Date() < cachedWritableAt, let value = cachedWritable {
+            containerURLLock.unlock()
+            return value
+        }
+        containerURLLock.unlock()
+
+        var writable = false
+        if let dir = containerURL() {
+            let probe = dir.appendingPathComponent(".write-probe")
+            writable = (try? Data("ok".utf8).write(to: probe, options: .atomic)) != nil
+            try? FileManager.default.removeItem(at: probe)
+        }
+
+        containerURLLock.lock()
+        cachedWritable = writable
+        cachedWritableAt = Date().addingTimeInterval(writable ? 3600 : 60)
+        containerURLLock.unlock()
+        return writable
     }
 
     /// 每个方案一份配置：云盘 `svpn.json`，反诈 `fraud-svpn.json`。
@@ -80,8 +125,8 @@ public enum ConfigStore {
         if let url = configURL(profile), let config = load(from: url), config.validationIssues().isEmpty {
             return config
         }
-        // 反诈没存过自己的配置时，用按它后缀现造的那份，别拿云盘的 svpn.json 顶。
-        if profile.kind == .fraud {
+        // 反诈/百度没存过自己的配置时，用按它自己的方案现造的那份，别拿云盘的 svpn.json 顶。
+        if profile.kind != .pan {
             return defaultConfig(for: profile)
         }
         if let url = bundle.url(forResource: "svpn", withExtension: "json"),
@@ -113,6 +158,8 @@ public enum ConfigStore {
         policy.note = template.note
         policy.suffixHosts = template.suffixHosts
         policy.delHost = template.delHost
+        // v88：百度直连的免流身份是固定请求头，也必须以方案模板为准（老存档里没有这一项）。
+        policy.identityHeaders = template.identityHeaders
         return policy
     }
 
@@ -145,11 +192,12 @@ public enum ConfigStore {
         }
     }
 
-    /// 当前方案在没有自定义文件时的默认配置（反诈按它的后缀现造）。
+    /// 当前方案在没有自定义文件时的默认配置（反诈按它的后缀现造，百度按请求头形态现造）。
     public static func defaultConfig(for profile: ProxyProfile) -> ProxyConfig {
         switch profile.kind {
         case .pan: return .fallback
         case .fraud: return .fraud(suffix: profile.fraudSuffix)
+        case .baidu: return .baidu()
         }
     }
 
@@ -158,7 +206,7 @@ public enum ConfigStore {
         if let url = configURL(profile), let text = try? String(contentsOf: url, encoding: .utf8) {
             return text
         }
-        if profile.kind == .fraud {
+        if profile.kind != .pan {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
             if let data = try? encoder.encode(defaultConfig(for: profile)),
@@ -227,9 +275,14 @@ public enum ProxyLog {
     /// 文件体积上限，超过才裁一次；平时都是纯追加，不再每条日志重写整个文件。
     private static let maxBytes = 512 * 1024
     private static let fileName = "proxy.log"
-    /// 内存环形缓冲：App Group 容器不可用（TrollStore 免签环境）时日志兜底。
+
+    /// v99：内存里的环形日志。App Group 拿不到（签名未带该授权）时文件根本写不进去，
+    /// 以前扩展就一行日志都不留，App 里「查看当前日志」「代理日志」永远是空的。
+    /// 现在无论文件能不能写，日志都先进内存；App 侧再用 providerMessage 的 "log" 命令向扩展要。
     private static var memoryLines: [String] = []
-    private static let memoryLimit = 3000
+    /// v100：800 → 2000。直连名单自动收录要读最近 2000 行，原来内存只留 800 行，
+    /// App Group 不可写时那一步等于只看到了 40% 的样本。
+    private static let memoryLimit = 2000
 
     public static func info(_ message: String) {
         logger.info("\(message, privacy: .public)")
@@ -246,18 +299,16 @@ public enum ProxyLog {
     }
 
     public static func fileURL() -> URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppGroup.identifier)?
-            .appendingPathComponent(fileName)
+        ConfigStore.containerURL()?.appendingPathComponent(fileName)
     }
 
-    /// 读最近若干条日志，供 App 诊断区展示。
+    /// 读最近若干条日志，供 App 诊断区展示。文件读不到（App Group 不可用）时回内存缓冲。
     public static func recentLines(limit: Int = 40) -> [String] {
         if let url = fileURL(), let text = try? String(contentsOf: url, encoding: .utf8) {
             let lines = text.components(separatedBy: "\n").filter { !$0.isEmpty }
             if !lines.isEmpty { return Array(lines.suffix(max(1, limit))) }
         }
-        // App Group 不可用 → 读内存缓冲（扩展进程内为全量日志）
-        return Array(memoryLines.suffix(max(1, limit)))
+        return queue.sync { Array(memoryLines.suffix(max(1, limit))) }
     }
 
     /// 日志全文，供「导出诊断日志」整份带走。
@@ -265,30 +316,26 @@ public enum ProxyLog {
         if let url = fileURL(), let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty {
             return text
         }
-        return memoryLines.joined()
+        return queue.sync { memoryLines.joined(separator: "\n") }
     }
 
     public static func clearFile() {
-        guard let url = fileURL() else { return }
-        try? Data().write(to: url, options: .atomic)
+        if let url = fileURL() {
+            try? Data().write(to: url, options: .atomic)
+        }
+        queue.async { memoryLines.removeAll() }
     }
 
     private static func append(_ level: String, _ message: String) {
+        // 一条日志一行：消息里的换行折成「⏎」，否则导出后按行解析会断。
+        let flat = message
+            .replacingOccurrences(of: "\r\n", with: " ⏎ ")
+            .replacingOccurrences(of: "\n", with: " ⏎ ")
+        let line = "\(timestamp()) \(level) \(flat)"
         queue.async {
-            // 内存缓冲先记一份（有上限），保证 App Group 不可用时日志仍可经 /__stats 取回。
-            let flat0 = message
-                .replacingOccurrences(of: "\r\n", with: " ⏎ ")
-                .replacingOccurrences(of: "\n", with: " ⏎ ")
-            memoryLines.append("\(timestamp()) \(level) \(flat0)")
-            if memoryLines.count > memoryLimit {
-                memoryLines.removeFirst(memoryLines.count - trimLines)
-            }
+            memoryLines.append(line)
+            if memoryLines.count > memoryLimit { memoryLines.removeFirst(memoryLines.count - memoryLimit) }
             guard let url = fileURL() else { return }
-            // 一条日志一行：消息里的换行折成「⏎」，否则导出后按行解析会断。
-            let flat = message
-                .replacingOccurrences(of: "\r\n", with: " ⏎ ")
-                .replacingOccurrences(of: "\n", with: " ⏎ ")
-            let line = "\(timestamp()) \(level) \(flat)\n"
             let manager = FileManager.default
             if !manager.fileExists(atPath: url.path) {
                 manager.createFile(atPath: url.path, contents: nil)
@@ -297,7 +344,7 @@ public enum ProxyLog {
             defer { try? handle.close() }
             do {
                 try handle.seekToEnd()
-                try handle.write(contentsOf: Data(line.utf8))
+                try handle.write(contentsOf: Data((line + "\n").utf8))
                 let size = try handle.offset()
                 if size > UInt64(maxBytes) { trim(url) }
             } catch {
