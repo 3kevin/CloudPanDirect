@@ -49,6 +49,11 @@ final class TunnelController: ObservableObject {
     private var memoryGateway: [ProxyProfileKind: GatewayPolicy] = [:]
     /// v95：每条网关最近一次探测的 HTTP 状态码（403 这类），网关列表里显示标记。
     @Published private(set) var gatewayStatus: [String: Int] = [:]
+    /// v113：扩展消息通道状态。nil=未知；false=消息超时（TrollStore/无 App Group 环境常见），
+    /// 不代表隧道没跑 —— 以「自检」结果为准。
+    @Published var channelOK: Bool?
+    /// v113：自检结论。true = 请求成功且被代理/用户态栈接住。
+    @Published var selfTestPassed: Bool?
     /// v92：同一时刻只跑一个「读配置 / 建配置」任务。原来 init 的 refresh 和用户点「开始」
     /// 可能并发进 loadOrCreateManager，两边都判「没有」，于是各建一条 —— 系统设置里就出现两个 VPN 配置。
     private var managerTask: Task<NETunnelProviderManager, Error>?
@@ -122,6 +127,12 @@ final class TunnelController: ObservableObject {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
                 await self?.autoClearOnStart()
+            }
+            // v113：连上 5 秒后自动跑一次自检 —— 无 App Group 环境下这是唯一可信的「通没通」证据，
+            // 结果直接显示在首页与诊断入口，不再依赖扩展回话。
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                await self?.runSelfTest()
             }
         } catch {
             errorMessage = describe(error)
@@ -755,14 +766,18 @@ final class TunnelController: ObservableObject {
            let decoded = try? JSONDecoder().decode(TunnelDiagnostics.self, from: response) {
             diagnostics = decoded
             diagnosticsNote = nil
+            channelOK = true
         } else {
             // v85：读不到就保留上一次成功的计数，别把界面打成 0；只有从未成功过才给占位。
             if diagnostics == nil {
                 diagnostics = TunnelDiagnostics.fallback(config: config,
                                                         log: ProxyLog.recentLines(limit: 40),
-                                                        note: "扩展 3 秒没回诊断")
+                                                        note: "扩展消息通道不通（无 App Group 环境常见）· 隧道可能仍在工作，以自检为准")
             }
             diagnosticsNote = response == nil ? "扩展 3 秒没回诊断（隧道可能正在重启）" : "扩展回的诊断解析失败"
+            // v113：通道不通 ≠ 隧道没跑。TrollStore/无 App Group 环境下极常见，
+            // 此时界面状态以「自检」为准，别再显示误导性的「扩展运行：否」。
+            channelOK = false
         }
         refreshSystemProxy()
     }
@@ -915,16 +930,21 @@ final class TunnelController: ObservableObject {
 
         if proxy > beforeProxy {
             selfTestText = "系统代理已生效：代理连接 \(beforeProxy) → \(proxy)，免流流量 +\(gatewayDelta)"
+            selfTestPassed = true
         } else if us > beforeUs {
             selfTestText = "系统代理没接住，但请求已被用户态栈接管：TCP 连接 \(beforeUs) → \(us)，免流流量 +\(gatewayDelta)。效果一样（同样走网关），这条提示可以忽略。"
+            selfTestPassed = true
         } else if packets > beforePackets {
             selfTestText = "请求只以 IP 包进了隧道（\(beforePackets) → \(packets)），没建 TCP：多半是 UDP/QUIC 流量。这类不过网关，不免流。"
+            selfTestPassed = false
         } else if requestSucceeded {
             refreshSystemProxy()
             let proxyState = systemProxyText ?? "未知"
             selfTestText = "请求成功了，但这次没观察到新连接（代理连接 \(beforeProxy) → \(proxy)，TCP \(beforeUs) → \(us)，IP 包 \(beforePackets) → \(packets)）。系统代理：\(proxyState)。系统代理已设置时这多半是采样时差，不影响免流；显示「未设置」才说明 App 设的代理没被系统收下。"
+            selfTestPassed = true
         } else {
             selfTestText = "请求失败：\(failureText)。代理连接 \(beforeProxy) → \(proxy)，TCP \(beforeUs) → \(us)，IP 包 \(beforePackets) → \(packets)。"
+            selfTestPassed = false
         }
     }
 

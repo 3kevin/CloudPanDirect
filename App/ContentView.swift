@@ -315,7 +315,11 @@ struct ContentView: View {
                     .font(.callout.weight(.semibold))
                     .foregroundColor(controller.isActive ? palette.accent : palette.text)
                 Text(controller.isActive
-                     ? "系统代理已采纳 · 接管默认路由"
+                     ? (controller.selfTestPassed == true
+                        ? "免流通道正常（自检通过）"
+                        : (controller.channelOK == false
+                           ? "代理在跑 · 扩展消息不可用，点「诊断」自检"
+                           : "系统代理已采纳 · 接管默认路由"))
                      : "会先测这套出口的延迟")
                     .font(.caption2)
                     .foregroundColor(palette.subText)
@@ -1105,9 +1109,11 @@ struct ContentView: View {
 
     /// 自检状态：不弹窗了，就用「诊断」这一行把结论带出来。
     private var selfCheckStateText: String {
+        if controller.selfTestPassed == true { return "免流通道正常（自检通过）" }
         if let text = controller.selfTestText, !text.hasPrefix("系统代理已生效") {
             return "自检未通过 · 点开看原因"
         }
+        if controller.channelOK == false { return "扩展消息不通 · 以自检为准" }
         if selfCheckNote != nil { return "自检没跑 · 隧道没连上" }
         return "自检 · 计数 · 导出日志"
     }
