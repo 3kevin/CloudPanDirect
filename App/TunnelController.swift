@@ -1206,6 +1206,7 @@ struct TunnelDiagnostics: Decodable {
             gatewayName: nil,
             gatewayPathHost: nil,
             gatewayServers: nil,
+            lanProxy: nil,
             activeGateway: nil,
             proxyAddressMode: nil,
             webSynLeaked: nil,
