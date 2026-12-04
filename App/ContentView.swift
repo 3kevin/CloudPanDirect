@@ -517,6 +517,9 @@ struct ContentView: View {
                         Text("UDP 积压丢弃：\(d.udpPendingDropped ?? 0)（语音卡顿时看这项）")
                         Text("扩展出网：\(d.extProbe ?? "未测")")
                         Text("已绑定监听：\(d.boundHostsText)")
+                        if let lan = d.lanProxy, !lan.isEmpty {
+                            Text("热点共享：局域网设备的 HTTP 代理填 \(lan)（需先开个人热点、隧道重连一次）")
+                        }
                         Text("改写域名：\(d.matchHostsText)")
                         Text("代理连接数：\(d.proxyConnections)")
                         if !d.lastError.isEmpty {

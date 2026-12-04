@@ -1103,6 +1103,8 @@ struct TunnelDiagnostics: Decodable {
     let gatewayName: String?
     let gatewayPathHost: String?
     let gatewayServers: [String]?
+    /// v106：热点共享代理地址（如 `172.20.10.1:8080`），没开热点时为空。
+    let lanProxy: String?
     let activeGateway: String?
     let proxyAddressMode: String?
     /// 隧道内收到的、发往 80/443 的 TCP SYN 数量（正常应为 0）。

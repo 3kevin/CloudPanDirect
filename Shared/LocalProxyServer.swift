@@ -83,6 +83,16 @@ public final class LocalProxyServer {
         startListener(host: TunnelConstants.listenHost, completion: completion)
     }
 
+    /// v106：热点共享 —— 额外绑一张网卡地址（个人热点固定是 172.20.10.x）。
+    /// 客户端把 HTTP 代理指到这个地址就能复用同一套免流规则；重复调用是安全的。
+    public func startExtraListener(host: String, completion: @escaping (Bool) -> Void) {
+        if boundHosts.contains(host) {
+            completion(true)
+            return
+        }
+        startListener(host: host, completion: completion)
+    }
+
     public func stop() {
         for listener in listeners {
             listener.cancel()

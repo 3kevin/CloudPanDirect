@@ -41,6 +41,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var lastErrorText: String?
     private var scope: ProxyScope = .matched
     private var proxyAddressInUse = TunnelConstants.listenHost
+    /// v106：热点共享监听地址（个人热点固定 172.20.10.x，没开热点时为 nil）。
+    private var lanHost: String?
+    private let lanQueue = DispatchQueue(label: "cpi.lan.probe")
+    private var lanTimer: DispatchSourceTimer?
     private var gatewayPolicy: GatewayPolicy?
     /// v88：当前方案，决定读哪一份直连名单（云盘/反诈/百度）。
     private var allowlistKind: ProxyProfileKind = .pan
@@ -112,6 +116,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // 隧道地址 198.18.0.1 在接管默认路由后反而会被路由进隧道，投递不到监听端口。
         addressMode = .loopback
 
+        // v106：热点共享 —— 开热点时额外绑 172.20.10.x，局域网设备把 HTTP 代理指过来就能复用同一套免流规则。
+        startLanWatch()
+
         server.start { [weak self] ok in
             guard let self else {
                 watchdog.cancel()
@@ -156,6 +163,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         ProxyLog.info("隧道停止，原因：\(reason.rawValue)")
+        stopLanWatch()
         watchdogTimer?.cancel()
         watchdogTimer = nil
         proxyServer?.stop()
@@ -205,6 +213,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             "running": true,
             "listenHost": proxyAddressInUse,
             "listenPort": Int(TunnelConstants.listenPort),
+            "lanProxy": lanHost.map { "\($0):\(TunnelConstants.listenPort)" } ?? "",
             "dns": activeConfig.core.dns.server,
             "name": activeConfig.name,
             "note": activeConfig.note,
@@ -343,8 +352,58 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         return settings
     }
 
-    private func applySettings(proxyHost: String, completion: @escaping (Error?) -> Void) {
-        let settings = makeNetworkSettings(config: activeConfig,
+    // MARK: - 热点共享（v106）
+
+    /// 每 5 秒探一次热点网卡地址；开热点后自动补一个监听，关掉也不影响 loopback。
+    private func startLanWatch() {
+        lanTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: lanQueue)
+        timer.schedule(deadline: .now() + 2, repeating: 5)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            guard let host = Self.hotspotAddress() else { return }
+            if self.lanHost == host { return }
+            self.proxyServer?.startExtraListener(host: host) { ok in
+                guard ok else { return }
+                self.lanHost = host
+                ProxyLog.info("热点共享就绪：局域网设备把 HTTP 代理设为 \(host):\(TunnelConstants.listenPort)")
+            }
+        }
+        timer.resume()
+        lanTimer = timer
+    }
+
+    private func stopLanWatch() {
+        lanTimer?.cancel()
+        lanTimer = nil
+        lanHost = nil
+    }
+
+    /// 个人热点的网卡地址（bridge 接口上的 172.20.10.x）。
+    static func hotspotAddress() -> String? {
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
+        defer { freeifaddrs(ifaddr) }
+        var ptr: UnsafeMutablePointer<ifaddrs>? = first
+        while let cur = ptr {
+            let entry = cur.pointee
+            if let addr = entry.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) {
+                let name = String(cString: entry.ifa_name)
+                if name.hasPrefix("bridge") {
+                    var buf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                    let len = socklen_t(addr.pointee.sa_len)
+                    if getnameinfo(addr, len, &buf, socklen_t(buf.count), nil, 0, NI_NUMERICHOST) == 0 {
+                        let text = String(cString: buf)
+                        if text.hasPrefix("172.20.10.") { return text }
+                    }
+                }
+            }
+            ptr = entry.ifa_next
+        }
+        return nil
+    }
+
+    private func applySettings(proxyHost: String, completion: @escaping (Error?) -> Void) {        let settings = makeNetworkSettings(config: activeConfig,
                                            scope: scope,
                                            proxyHost: proxyHost,
                                            routing: routingEnabled)
