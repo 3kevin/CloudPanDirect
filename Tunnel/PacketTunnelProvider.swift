@@ -119,52 +119,48 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // v106：热点共享 —— 开热点时额外绑 172.20.10.x，局域网设备把 HTTP 代理指过来就能复用同一套免流规则。
         startLanWatch()
 
-        server.start { [weak self] ok in
+        // v108：顺序反过来 —— 先下发网络设置，再起本地代理。
+        // 系统只给扩展几秒启动窗口；旧顺序「先起代理（最多等 3 秒）再下发设置」经常超时，
+        // 扩展被系统回收后表现为：状态显示已连接、诊断一律超时、监听从没绑上。这正是 102.0(44) 的现象。
+        let proxyReady = StartupFlag()
+
+        applySettings(proxyHost: TunnelConstants.listenHost) { [weak self] error in
             guard let self else {
                 watchdog.cancel()
                 finish.call(nil)
                 return
             }
-            if !ok {
-                // v107：三个端口都绑不上就别装成「已连接」——之前正是这种假成功让诊断永远空白。
-                self.lastErrorText = "本地代理端口 \(TunnelConstants.listenPort) 未就绪"
-                ProxyLog.error("本地代理 127.0.0.1 三个端口都没绑上，判定隧道启动失败")
-                watchdog.cancel()
-                finish.call(NSError(
-                    domain: "CloudPanDirect",
-                    code: 1001,
-                    userInfo: [NSLocalizedDescriptionKey: "本地代理没能启动（127.0.0.1 的 7078/7079/7080 都被占用）。先停止隧道再重开一次；反复出现就重启手机。"]
-                ))
+            watchdog.cancel()
+            if let error {
+                self.lastErrorText = error.localizedDescription
+                ProxyLog.error("隧道设置下发失败：\(error.localizedDescription)")
+                finish.call(error)
                 return
             }
-            self.applySettings(proxyHost: TunnelConstants.listenHost) { error in
-                watchdog.cancel()
-                if error == nil {
-                    self.warmUpGateway()
-                }
-                if let error {
-                    self.lastErrorText = error.localizedDescription
-                    ProxyLog.error("隧道设置下发失败：\(error.localizedDescription)")
-                    finish.call(error)
-                    return
-                }
-                let forwarder = USForwarder(gateway: self.gatewayEnabledFromProvider ? self.gatewayPolicy : nil,
-                                           allowlistKind: self.allowlistKind) { [weak self] packets in
-                    guard let self, !packets.isEmpty else { return }
-                    self.packetFlow.writePackets(packets, withProtocols: packets.map { _ in NSNumber(value: AF_INET) })
-                }
-                forwarder.start()
-                self.forwarder = forwarder
-                self.startPacketCounter()
-                self.startLeakWatchdog()
-                DispatchQueue.global().asyncAfter(deadline: .now() + 3) {
-                    self.probeOutbound()
-                }
-                DispatchQueue.global().asyncAfter(deadline: .now() + 6) {
-                    self.probeGatewaySides()
-                }
-                self.logReady(proxyReady: ok)
-                finish.call(nil)
+            self.warmUpGateway()
+            let forwarder = USForwarder(gateway: self.gatewayEnabledFromProvider ? self.gatewayPolicy : nil,
+                                       allowlistKind: self.allowlistKind) { [weak self] packets in
+                guard let self, !packets.isEmpty else { return }
+                self.packetFlow.writePackets(packets, withProtocols: packets.map { _ in NSNumber(value: AF_INET) })
+            }
+            forwarder.start()
+            self.forwarder = forwarder
+            self.startPacketCounter()
+            self.startLeakWatchdog()
+            DispatchQueue.global().asyncAfter(deadline: .now() + 3) {
+                self.probeOutbound()
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 6) {
+                self.probeGatewaySides()
+            }
+            self.logReady(proxyReady: proxyReady.value)
+            finish.call(nil)
+        }
+
+        server.start { ok in
+            proxyReady.value = ok
+            if !ok {
+                ProxyLog.error("本地代理 127.0.0.1 三个端口都没绑上：设置已下发，但代理不可用（诊断里「已绑定监听」会是空的）")
             }
         }
     }
@@ -678,8 +674,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 }
 
 /// `startTunnel` 的 completionHandler 只能调用一次，这里做一次性保护。
-final class CompletionOnce {
-    private let handler: (Error?) -> Void
+/// v108：启动阶段的共享标记（避免闭包捕获 var 在并发检查下报错）
+final class StartupFlag {
+    var value = false
+}
+
+final class CompletionOnce {    private let handler: (Error?) -> Void
     private let lock = NSLock()
     private var done = false
 
