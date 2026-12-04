@@ -9,7 +9,7 @@ public enum TunnelConstants {
     public static let listenHost = "127.0.0.1"
     /// 隧道自身的虚拟地址：隧道设置生效后才存在，作为代理地址的备选（也是首选）。
     public static let tunnelAddress = "198.18.0.1"
-    public static let listenPort: UInt16 = 7078
+    public static var listenPort: UInt16 = 7078
     /// 配置文件名，沿用 Android 侧的命名，方便直接复制原文件。
     public static let configFileName = "svpn.json"
     /// v99：当前方案（ProxyProfile）JSON 全文。App Group 写不进去时，扩展靠它知道该用哪套配置、

@@ -79,8 +79,26 @@ public final class LocalProxyServer {
     }
 
     /// 先绑 `127.0.0.1`：这个地址在任何时刻都存在，隧道设置下发之前就能用。
+    /// v107：7078 被上一次残留实例占住时，依次退到 7079/7080 —— 之前是一次绑定失败就整条隧道空转。
     public func start(completion: @escaping (Bool) -> Void) {
-        startListener(host: TunnelConstants.listenHost, completion: completion)
+        startFromPort(TunnelConstants.listenPort, attemptsLeft: 3, completion: completion)
+    }
+
+    private func startFromPort(_ port: UInt16, attemptsLeft: Int,
+                               completion: @escaping (Bool) -> Void) {
+        startListener(host: TunnelConstants.listenHost, port: port) { [weak self] ok in
+            if ok {
+                TunnelConstants.listenPort = port
+                completion(true)
+                return
+            }
+            guard let self, attemptsLeft > 1 else {
+                completion(false)
+                return
+            }
+            ProxyLog.error("端口 \(port) 绑定失败，改试 \(port + 1)")
+            self.startFromPort(port &+ 1, attemptsLeft: attemptsLeft - 1, completion: completion)
+        }
     }
 
     /// v106：热点共享 —— 额外绑一张网卡地址（个人热点固定是 172.20.10.x）。
@@ -90,7 +108,7 @@ public final class LocalProxyServer {
             completion(true)
             return
         }
-        startListener(host: host, completion: completion)
+        startListener(host: host, port: TunnelConstants.listenPort, completion: completion)
     }
 
     public func stop() {
@@ -109,8 +127,9 @@ public final class LocalProxyServer {
 
     // MARK: - 监听
 
-    private func startListener(host: String, completion: @escaping (Bool) -> Void) {
-        guard let port = NWEndpoint.Port(rawValue: TunnelConstants.listenPort) else {
+    private func startListener(host: String, port rawPort: UInt16,
+                               completion: @escaping (Bool) -> Void) {
+        guard let port = NWEndpoint.Port(rawValue: rawPort) else {
             completion(false)
             return
         }
@@ -135,7 +154,7 @@ public final class LocalProxyServer {
         // 这里给 3 秒上限：超时就按「未就绪」回调，隧道照常启动，诊断里能看到原因。
         queue.asyncAfter(deadline: .now() + 3) {
             once.run {
-                ProxyLog.error("监听 \(host):\(TunnelConstants.listenPort) 3 秒未就绪，按失败处理")
+                ProxyLog.error("监听 \(host):\(rawPort) 3 秒未就绪，按失败处理")
                 completion(false)
             }
         }
@@ -143,7 +162,7 @@ public final class LocalProxyServer {
             switch state {
             case .ready:
                 self?.boundHosts.append(host)
-                ProxyLog.info("本地代理已监听 \(host):\(TunnelConstants.listenPort)")
+                ProxyLog.info("本地代理已监听 \(host):\(rawPort)")
                 once.run { completion(true) }
             case .failed(let error):
                 ProxyLog.error("本地代理监听 \(host) 失败：\(error.localizedDescription)")
