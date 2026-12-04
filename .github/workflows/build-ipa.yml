@@ -331,7 +331,7 @@ jobs:
           rm -rf "$BUILD_DIR/ipa"
           mkdir -p "$BUILD_DIR/ipa/Payload" "$BUILD_DIR/export"
           cp -R "$APP_PATH" "$BUILD_DIR/ipa/Payload/"
-          (cd "$BUILD_DIR/ipa" && /usr/bin/zip -qry "../export/CloudPanDirect-ios${IOS_MIN}-unsigned.ipa" Payload)
+          (cd "$BUILD_DIR/ipa" && /usr/bin/zip -qry "../export/联通直连-ios${IOS_MIN}-未签名.ipa" Payload)
           ls -lh "$BUILD_DIR/export"
 
       - name: Package adhoc IPA
@@ -361,7 +361,7 @@ jobs:
           codesign -dv --verbose=2 "$APP" 2>&1 | sed -n '1,8p'
           echo "--- 扩展 entitlements ---"
           codesign -d --entitlements :- "$APP"/PlugIns/*.appex 2>/dev/null | plutil -p - || true
-          (cd "$BUILD_DIR/adhoc" && /usr/bin/zip -qry "../export/CloudPanDirect-ios${IOS_MIN}-adhoc.ipa" Payload)
+          (cd "$BUILD_DIR/adhoc" && /usr/bin/zip -qry "../export/联通直连-ios${IOS_MIN}-巨魔自签.ipa" Payload)
           ls -lh "$BUILD_DIR/export"
 
       - name: Verify IPA
@@ -436,7 +436,7 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: CloudPanDirect-ipa-ios${{ matrix.minos }}
+          name: 联通直连-ios${{ matrix.minos }}
           path: build/export/*.ipa
           retention-days: 14
           if-no-files-found: error
@@ -445,7 +445,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: CloudPanDirect-archive-debug-ios${{ matrix.minos }}
+          name: 联通直连-archive-debug-ios${{ matrix.minos }}
           path: build/CloudPanDirect.xcarchive
           retention-days: 3
           if-no-files-found: ignore
