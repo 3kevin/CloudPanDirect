@@ -361,7 +361,30 @@ jobs:
           codesign -dv --verbose=2 "$APP" 2>&1 | sed -n '1,8p'
           echo "--- 扩展 entitlements ---"
           codesign -d --entitlements :- "$APP"/PlugIns/*.appex 2>/dev/null | plutil -p - || true
-          (cd "$BUILD_DIR/adhoc" && /usr/bin/zip -qry "../export/联通直连-ios${IOS_MIN}-巨魔自签.ipa" Payload)
+          (cd "$BUILD_DIR/adhoc" && /usr/bin/zip -qry "../export/联通直连-ios${IOS_MIN}-自签.ipa" Payload)
+          ls -lh "$BUILD_DIR/export"
+
+      # 巨魔专用：appex 与主 App 都用 ldid 重签，补齐 application-identifier / team-identifier /
+      # platform-application，让宿主和扩展的签名身份一致（TrollStore 上扩展被拒的常见原因）。
+      - name: Package TrollStore IPA
+        if: steps.signing.outputs.mode == 'none'
+        run: |
+          set -euo pipefail
+          APP_PATH=$(find "$ARCHIVE_PATH/Products/Applications" -maxdepth 1 -name "*.app" | head -n 1)
+          [ -n "$APP_PATH" ] || { echo "未找到 .app 产物" >&2; exit 1; }
+          rm -rf "$BUILD_DIR/ts"
+          mkdir -p "$BUILD_DIR/ts/Payload"
+          cp -R "$APP_PATH" "$BUILD_DIR/ts/Payload/"
+          APP="$BUILD_DIR/ts/Payload/$(basename "$APP_PATH")"
+          APPEX=$(find "$APP/PlugIns" -maxdepth 1 -name "*.appex" | head -n 1)
+          [ -n "$APPEX" ] || { echo "未找到 appex" >&2; exit 1; }
+          rm -rf "$APP/_CodeSignature" "$APPEX/_CodeSignature"
+          brew install ldid >/dev/null 2>&1 || true
+          ldid -S"$GITHUB_WORKSPACE/ci/trollstore-ext.entitlements" "$APPEX/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APPEX/Info.plist")"
+          ldid -S"$GITHUB_WORKSPACE/ci/trollstore-app.entitlements" "$APP/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
+          echo "--- 扩展 entitlements ---"
+          ldid -e "$APPEX/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APPEX/Info.plist")" | sed -n '1,40p'
+          (cd "$BUILD_DIR/ts" && /usr/bin/zip -qry "../export/联通直连-ios${IOS_MIN}-巨魔.ipa" Payload)
           ls -lh "$BUILD_DIR/export"
 
       - name: Verify IPA
